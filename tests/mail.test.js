@@ -16,6 +16,7 @@ import {
   maxLetter,
 } from '../protocol/mail.js'
 import { pack, unpack, merge } from '../protocol/transfer.js'
+import { prepareDelivery, openDelivery, deliveryPrefix } from '../protocol/delivery.js'
 
 const send = async (net, key, body) => net.ingest(await net.make(key, body), true)
 async function people() {
@@ -142,4 +143,65 @@ test('strict roster, payload and recipient checks bind a version to a particular
   await assert.rejects(openMail(net, a, moved))
   const wire = wireOf(moved)
   await assert.rejects(net.ingest({ ...wire, body: { ...body, members: [a.id, b.id].sort() } }))
+})
+
+test('a carrier can move a group update without seeing names, link history or message text', async () => {
+  const { net, a, b, c, d, device, sendText, group } = await people()
+  const phone = await device(a),
+    tablet = await device(c)
+  const original = net.copy()
+  const message = await sendText(phone, group, note)
+  const delivery = await prepareDelivery(net, phone, group)
+  assert.ok(delivery.startsWith(deliveryPrefix))
+  for (const value of [
+    a.id,
+    phone.device,
+    phone.grant,
+    a.signKey,
+    c.boxKey,
+    'Profile 0',
+    note.text,
+    message.id,
+  ])
+    assert.ok(!delivery.includes(value))
+  for (const who of [b, c, tablet]) {
+    const remote = await openDelivery(original, who, delivery)
+    assert.deepEqual(remote.members, group.slice().sort())
+    assert.equal(remote.sender, a.id)
+    assert.equal(remote.device, phone.device)
+    const { next, records } = await merge(original, remote.net)
+    assert.equal(records.length, 1)
+    assert.deepEqual(await openMail(next, who, next.events.get(message.id)), note)
+    assert.equal((await merge(next, remote.net)).records.length, 0)
+  }
+  for (const outsider of [a, phone, d]) await assert.rejects(openDelivery(net, outsider, delivery))
+  const later = await device(b)
+  await assert.rejects(openDelivery(net, later, delivery))
+  await send(net, c, revokeDevice(net, tablet.grant))
+  await assert.rejects(openDelivery(net, tablet, delivery))
+  await send(net, a, revokeDevice(net, phone.grant))
+  await assert.rejects(openDelivery(net, b, delivery))
+  await assert.rejects(prepareDelivery(net, phone, group))
+})
+test('both sides require every path, and an altered or incomplete delivery leaves history alone', async () => {
+  const { net, a, b, c, d, sendText, group } = await people()
+  await sendText(a, group, note)
+  const delivery = await prepareDelivery(net, a, group)
+  const box = JSON.parse(delivery.slice(deliveryPrefix.length))
+  const tip = net.tip
+  for (const changed of [
+    { ...box, unknown: true },
+    { ...box, keys: box.keys.filter((k) => k.slot === b.id) },
+    { ...box, cipher: (box.cipher[0] === 'A' ? 'B' : 'A') + box.cipher.slice(1) },
+  ])
+    await assert.rejects(openDelivery(net, b, deliveryPrefix + JSON.stringify(changed)))
+  await assert.rejects(openDelivery(net, b, delivery.slice(0, -1)))
+  await assert.rejects(prepareDelivery(net, a, [a.id, d.id]))
+  assert.equal(net.tip, tip)
+  await send(net, c, { type: 'cut', to: a.id, block: true })
+  await assert.rejects(openDelivery(net, b, delivery))
+  await assert.rejects(prepareDelivery(net, b, group))
+  // The pair whose path remains can still exchange their own delivery.
+  const pair = await prepareDelivery(net, a, [a.id, b.id])
+  assert.equal((await openDelivery(net, b, pair)).net.tip, net.tip)
 })

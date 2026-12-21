@@ -91,6 +91,22 @@ node examples/check.js http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://exampl
 
 Paste the request into 302.social under Settings → Verify for another app. Paste the response back into the original terminal. Only use requests you initiated. A malicious party can claim any origin in a pasted request. This is a demonstration of account control and graph lookup and is unsuitable as a phishing-resistant sign-in flow.
 
+## Carry an update through another service
+
+[Encrypted delivery](docs/protocol.md#encrypted-delivery-through-another-channel) wraps a signed public history for the other members of a current conversation. A file or another messenger can carry the result. Ask before sharing the public history. The carrier can see recipient slot IDs and file size. Profiles that receive the update can see the whole public log. Ordinary mail envelopes still protect the message contents.
+
+```js
+import { prepareDelivery, openDelivery } from './protocol/delivery.js'
+import { merge } from './protocol/transfer.js'
+const text = await prepareDelivery(net, me, [me.id, friend.id])
+// On the other device, with the file and a separate, already linked graph
+const remote = await openDelivery(theirNet, friend, text)
+const { next } = await merge(theirNet, remote.net)
+if (!next.canConverse(remote.members)) throw Error('Check the links for this group')
+```
+
+Commit the staged graph atomically, validating the local tip and both device permissions again. The [302.social session](https://github.com/david-andrew/302.social/blob/main/docs/app/session.js) is a browser example.
+
 ## Shared tools
 
 Use [a signed list](docs/protocol.md#shared-lists) for a signup sheet, equipment exchange or directory. People can open the same list from different apps. No remote code loads when a list arrives. This example assumes an existing graph and a local identity with a profile.

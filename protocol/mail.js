@@ -35,7 +35,7 @@ export function roster(members) {
   return sorted
 }
 export const conversationId = (members) => roster(members).join('.')
-function slots(net, members) {
+export function recipientSlots(net, members) {
   const keys = new Map()
   for (const owner of members) {
     const person = net.people.get(owner)
@@ -52,7 +52,7 @@ export async function prepareMail(net, me, members, data) {
     throw Error('Everyone needs a current path to everyone else.')
   const bytes = utf(JSON.stringify(validText(structuredClone(data), audience)))
   if (bytes.length > byteLimit) throw Error('Shorten this letter and try again.')
-  const box = await sealEnvelope(context(me.id, audience), slots(net, audience), bytes)
+  const box = await sealEnvelope(context(me.id, audience), recipientSlots(net, audience), bytes)
   return { type: 'mail', members: audience, box }
 }
 
@@ -72,7 +72,7 @@ export function validateMail(net, e, historical) {
       throw Error('Unknown message recipient.')
   }
   if (!historical) {
-    const expected = slots(net, members)
+    const expected = recipientSlots(net, members)
     if (expected.size !== actual.size || [...expected.keys()].some((slot) => !actual.has(slot)))
       throw Error('The device list changed. Refresh before sending.')
   }

@@ -238,6 +238,17 @@ Apply X25519 using the sender and receiver message keys. Derive an AES-256-GCM k
 
 This pilot uses static message keys. It lacks forward secrecy, post-compromise recovery, key rotation and metadata hiding. A stolen key or malicious web client may expose past messages and enable impersonation. Serve a trusted client over HTTPS. A compromised device calls for a new profile and fresh links. A backup restores the same authority and does not revoke the original.
 
+## Encrypted delivery through another channel
+
+For a private carrier file, start from an existing group of 2–8 people with paths between every pair. The group includes the sender. Obtain consent to share all signed public history with the other members. A full transfer lets them check individual events and their ancestors. It includes link history, public reports, and encrypted mail with public addresses. It excludes the device’s secret keys, drafts and private settings. Avoid carriers that truncate, rewrite or publicly post a file.
+
+1. Create an ordinary signed transfer at a single log tip. Make a receipt with exactly `{v:1,sender,slot,tip,members,sig}`. Sender is the same profile, slot is its primary key or sending device grant, and members is the exact roster in ascending ASCII order. The same signing device signs UTF-8 of `llap.delivery.v1`, LF and canonical receipt without sig.
+2. Gzip the UTF-8 JSON object `{receipt,transfer}` with no other fields. Limit the raw transfer to 24 MiB, raw object to 24 MiB plus 4,096 bytes and compressed bytes to 25 MiB.
+3. Seal those bytes with the mail envelope rules using context `{purpose:"delivery",v:1}`. Use all active slots for every other member and no sender slots, at most 63. Abort if the log changed during preparation. Write the ASCII prefix `llap:delivery:1:` followed by the canonical JSON envelope, up to 35 MiB. A text file can carry these bytes. The carrier can observe recipient slot IDs, timing and size.
+4. Require an active, addressed recipient. Authenticate and open the envelope before bounded decompression. Check the receipt, corresponding transfer signature, device authority, roster, slot set, log tip and every event. Require a different sender, the receiver in the roster and paths between every pair on both replicas. Reject a known revoked or conflicting sending device. Stage a normal merge, recheck permissions and do not open a conversation after loss of a path. The transfer itself creates no special membership or permission. Reopening a file never repeats an event.
+
+This method uses the same key material as mail, with a separate context. It has the same limitations around key compromise, retained copies and incomplete revocation information. A share dialog opening gives no assurance of delivery or reading.
+
 ## Writer pages
 
 This optional format lets a reader follow one person without any path, contact list or relay. Use the v1 JSON, integer, text, key and signature conventions. A page is a closed object of at most 2 MiB of UTF-8 JSON. Its only fields are
