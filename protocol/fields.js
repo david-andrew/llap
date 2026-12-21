@@ -87,7 +87,7 @@ export const envelope =
     })
 export const instant = (value) => Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
 const text = (length) => string(length, true)
-const personName = (value) =>
+export const personName = (value) =>
   text(48)(value) && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value)
 export const reasons = Object.freeze(['Suspected bot', 'Spam', 'Harassment', 'Impersonation'])
 function epoch(items) {
@@ -143,6 +143,7 @@ function body(value) {
       return false
   }
 }
+export const postBody = (value) => value?.type === 'post' && body(value)
 const fields = { v: literal(1), author: id, prev: (v) => v === null || id(v), time: instant, body }
 const delegated = { ...fields, v: literal(2), device: id, grant: id, prev: id }
 export function checkEvent(input, hasSignature) {

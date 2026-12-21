@@ -48,6 +48,22 @@ cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 
 The read-only `paths(root)` view supports `size`, `get`, `has`, `keys`, `values`, `entries`, iteration, and `distance(id)` in hops. It is a snapshot. Ask for a fresh view after receiving updates. The implementation keeps a breadth-first predecessor index and materializes a path only when you read one. `net.gateways(root, person)` lists intermediaries individually necessary to reach that person. `net.canConverse(ids)` checks the view from every participant before a group exchange.
 
+## Read one writer outside the graph
+
+An individual can publish a signed JSON file on any static host. Pick specific current posts on the original device. Each new file replaces the previous edition. Pass an empty list to publish just a name and bio.
+
+```js
+import { publishAuthor, readAuthor, updateAuthor } from './protocol/author.js'
+
+const page = await publishAuthor(net, me, [post.id])
+const file = JSON.stringify(page)
+// Reader with a known key and possibly a previous copy
+const checked = await readAuthor(file, expectedWriterKey)
+const latest = await updateAuthor(previous, checked)
+```
+
+Keep editions in the reader's private subscriptions, separate from the event log. The first key must come from somewhere the reader trusts. A signature verifies the key behind the publication. A self-chosen name or bio cannot establish a public identity. See [writer pages](docs/protocol.md#writer-pages).
+
 ## Verify account control
 
 A profile ID is public. Someone typing it into a login form proves nothing. Use a one-time challenge and check a fresh local graph. The [working example](examples/check.js) takes the relay URL, your own trusted root key and the requesting app's HTTPS origin.

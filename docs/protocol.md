@@ -202,6 +202,21 @@ Apply X25519 using the sender and receiver message keys. Derive an AES-256-GCM k
 
 This pilot uses static message keys. It lacks forward secrecy, post-compromise recovery, key rotation and metadata hiding. A stolen key or malicious web client may expose past messages and enable impersonation. Serve a trusted client over HTTPS. A compromised device calls for a new profile and fresh links. A backup restores the same authority and does not revoke the original.
 
+## Writer pages
+
+This optional format lets a reader follow one person without any path, contact list or relay. Use the v1 JSON, integer, text, key and signature conventions. A page is a closed object of at most 2 MiB of UTF-8 JSON. Its only fields are
+
+* `format` is `llap.author/1`.
+* `author` is the person's original public signing key.
+* `profile` contains only `kind` (`person`), `name` and `bio` with the same constraints as a v1 profile.
+* `issued` is a nonnegative safe integer in Unix milliseconds. Reject a time more than two minutes in the future.
+* `posts` is an ordered array of zero to twenty records each containing exactly `source`, `time`, `body` and `id`. The source is the 32-byte ID of a selected post, unique within the edition. The time is an event timestamp no later than `issued`. The body must be a v1 post body. Compute the detached ID as base64url of SHA-256 over UTF-8 of `llap.author.post.v1`, LF, and canonical JSON of `{author,source,time,body}`. Verify every ID. Never use a writer's unverified source reference as a local bookmark key.
+* `sig` is the original key's Ed25519 signature over UTF-8 of `llap.author.v1`, LF, and canonical JSON of the entire object except `sig`.
+
+The author chooses their own active top-level posts, including work from authorized devices, and signs this edition separately. The page makes a new assertion about the material. The reader has no proof that a source event exists, that the name is genuine, that this is the latest edition, or that a single human controls the key. Compare the key through an independent channel. A compact text form is `llap:author:1:` followed by unpadded base64url of gzip-compressed JSON. Bound compressed and decompressed input separately to 2 MiB.
+
+Pin the chosen public key. A later edition from that key replaces the entire selection. Refuse a changed signing key, earlier time, or different edition with the same time. An identical edition is a no-op. An empty selection removes all posts from this view. Old copies can survive elsewhere. Display these posts as outside the network. Never insert a page in the event log, infer other authors or links from it, or grant replies, votes, conversations or device privileges. A URL is a transport choice made locally by the reader. Opening an external URL discloses a request to its operator.
+
 ## Third-party check
 
 A relying service keeps a single-use request {v:1, origin, nonce, until} in its own session. Use a canonical HTTPS origin, 32 random bytes for nonce and a five-minute deadline. After explicit consent, sign `llap.membership.v1`, LF and canonical {request,id}. Return {request,id,sig} privately. The service checks the original request, expiration, signature and single-use state, then queries its own fresh graph from its chosen root. Never trust a claimant-supplied path. The copied origin string alone cannot establish who requested the signature.
