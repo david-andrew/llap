@@ -61,18 +61,22 @@ export async function sign(who, prev, body, time = Date.now()) {
     sig: encode(new Uint8Array(await crypto.subtle.sign('Ed25519', privateKey, bytes(data)))),
   }
 }
+// Reuse only the public verification handle. Every signed statement still
+// passes the full shape, encoding and signature checks, including repeats.
+const publicKeys = new Map()
 export async function verify(input) {
   const parsed = checkEvent(input, true)
   const { sig, ...data } = parsed
-  const pub = await crypto.subtle.importKey(
-    'raw',
-    decode(data.device ?? data.author),
-    'Ed25519',
-    false,
-    ['verify'],
-  )
+  const key = data.device ?? data.author
+  const known = publicKeys.get(key)
+  const pub =
+    known ?? (await crypto.subtle.importKey('raw', decode(key), 'Ed25519', false, ['verify']))
   if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), bytes(data))))
     throw Error('Signature could not be verified.')
+  if (!known && !publicKeys.has(key)) {
+    if (publicKeys.size >= 128) publicKeys.delete(publicKeys.keys().next().value)
+    publicKeys.set(key, pub)
+  }
   const id = encode(await hash(canon(parsed)))
   if (data.body.type === 'meet') Object.freeze(data.body.epoch)
   if (data.body.type === 'mail') {

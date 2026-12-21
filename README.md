@@ -128,6 +128,18 @@ History bytes count the UTF-8 text of stored signed records. Leave extra room fo
 
 The programmatic equivalent is `relay(file, {maxRecords, maxHistoryBytes})`. The optional report counters reset on restart, while stored record counts and bytes are reconstructed. See the [relay format](docs/protocol.md#transport).
 
+### Try the workload on a spare machine
+
+Run `node examples/profile-relay.mjs 7 3` for a week with three people, or `COMPACT=1 node examples/profile-relay.mjs 180 8` for six months with eight. The first number can be 0–180 days, the second 3–8 people. Use a private temporary directory with room for the database and journal. This [local example](examples/profile-relay.mjs) generates disposable signed conversations, starts a separate process on loopback, opens all live connections, checks every page boundary as everyone catches up, reads the last file and verifies a new message receipt. It removes the temporary directory on normal exit.
+
+One simulated day has 30 texts, ten links and three separately encrypted 120 KiB files across the group. The last 90 days of file bytes are present. The example measures server replay, serving and storage. It excludes browser verification, media decoding, internet latency, TLS, real push providers, other workloads and ongoing backups. Fixture generation uses additional memory on the test machine. Output includes the local machine name. Review it before sharing.
+
+`COMPACT=1` gives the child process `--max-old-space-size=80 --max-semi-space-size=4`. These [JavaScript heap settings](https://nodejs.org/api/cli.html#--max-old-space-sizesize-in-mib) leave other memory, including SQLite, buffers and the runtime, outside the limit. Monitor peak resident memory and leave headroom. Too small a heap can stop the service.
+
+The relay replays and verifies the entire log on startup. It keeps at most 1 MiB of reusable history pages. A private relay loads encrypted mail payloads from the checked database on demand. Use `wireOf(event)` before closing the relay if you need to keep a standalone wire record.
+
+### Repeat public records
+
 The relay is independent of 302.social. Try a second copy in another terminal.
 
 ```sh

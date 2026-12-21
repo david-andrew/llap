@@ -434,5 +434,8 @@ export class Network {
   }
 }
 export function wireOf({ id: _, ...wire }) {
+  // A private service can load a sealed payload lazily from SQLite. Make
+  // the wire record independent of that service and its lifetime.
+  if (wire.body?.type === 'mail') wire.body = Object.freeze({ ...wire.body })
   return wire
 }

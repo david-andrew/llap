@@ -14,6 +14,7 @@ import { sourceAddress, sourceStore } from './sources.js'
 import { accessStore } from './access-store.js'
 import { alertStore } from './alert-store.js'
 import { mediaStore, MediaLimit, readUpload } from './media-store.js'
+import { relayPages, StoredHistoryError } from './relay-pages.js'
 import {
   HistoryLimit,
   historyBudget,
@@ -30,8 +31,9 @@ export async function relay(file, options) {
     'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
   )
   const net = new Network()
-  let sources, access, media, alerts
+  let sources, access, media, alerts, pages
   try {
+    pages = relayPages(db, net)
     access = accessStore(db, net, options?.accessOrigin)
     sources = sourceStore(db, net)
     for (const row of db.prepare('SELECT n,id,wire FROM log ORDER BY n').iterate()) {
@@ -40,6 +42,8 @@ export async function relay(file, options) {
       if (e.id !== row.id || row.n !== net.events.size)
         throw Error('Stored event ID or position mismatch.')
       budget.restore(String(row.wire))
+      pages.record(String(row.wire))
+      if (access) pages.compact(e, row.n)
     }
     media = mediaStore(db, net, options)
     alerts = alertStore(db, net, access, options)
@@ -49,7 +53,6 @@ export async function relay(file, options) {
     throw error
   }
   const add = db.prepare('INSERT INTO log(n,id,wire) VALUES(?,?,?)')
-  const page = db.prepare('SELECT wire FROM log WHERE n>? ORDER BY n LIMIT 100')
   const listeners = new Map()
   const buckets = new Map()
   let submitted = 0,
@@ -67,6 +70,7 @@ export async function relay(file, options) {
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
       events: net.events.size,
       ...budget.stats(net.events.size),
+      ...pages.stats(),
       ...media?.stats(),
       ...alerts?.stats(),
       subscribers: listeners.size,
@@ -125,22 +129,7 @@ export async function relay(file, options) {
       after > net.events.size
     )
       return send(400, { error: 'Invalid position.' })
-    const events = []
-    let size = 0
-    for (const row of page.iterate(after)) {
-      const data = String(row.wire)
-      size += Buffer.byteLength(data)
-      if (size > 1_500_000) break
-      events.push(JSON.parse(data))
-    }
-    const next = after + events.length
-    return send(200, {
-      events,
-      next,
-      more: next < net.events.size,
-      previous: net.checkpoints[after - 1] ?? null,
-      tip: net.checkpoints[next - 1] ?? null,
-    })
+    return send(200, pages.read(after))
   }
 
   async function handle(req, res) {
@@ -158,7 +147,8 @@ export async function relay(file, options) {
     const send = (status, data) => {
       if (status >= 400) rejected++
       if (!req.complete) req.resume()
-      if (!res.destroyed) res.writeHead(status).end(JSON.stringify(data))
+      if (!res.destroyed)
+        res.writeHead(status).end(Buffer.isBuffer(data) ? data : JSON.stringify(data))
     }
     try {
       const url = new URL(req.url, 'http://localhost')
@@ -293,6 +283,7 @@ export async function relay(file, options) {
         return send(503, { code: 'history-capacity', error: err.message })
       if (err instanceof MediaLimit)
         return send(503, { code: 'media-capacity', error: err.message })
+      if (err instanceof StoredHistoryError) return send(503, { error: err.message })
       const status = err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
       return send(status, {
         error:
@@ -308,7 +299,7 @@ export async function relay(file, options) {
   app.maxConnections = 320
   class StorageError extends Error {}
   async function append(input, fresh, session, bytes) {
-    let inserted = false
+    let inserted = 0
     const event = await net.ingest(input, fresh, (e) => {
       if (access && !access.permits(session, e)) throw Error('Relay access changed while saving.')
       const change = budget.prepare(net.events.size, [e])
@@ -322,7 +313,7 @@ export async function relay(file, options) {
         if (bytes) media.save(e, bytes, storeEvent)
         else storeEvent()
         change.commit()
-        inserted = true
+        inserted = pages.record(change.rows[0])
       } catch (error) {
         if (error instanceof MediaLimit) throw error
         throw new StorageError('Your change could not be saved. Retry after checking the relay.')
@@ -331,6 +322,7 @@ export async function relay(file, options) {
     if (!inserted && bytes && (!access.permits(session, event) || !media.matches(event, bytes)))
       throw new HistoryConflict('This record already exists without a matching current file.')
     if (inserted) {
+      if (access) pages.compact(event, inserted)
       alerts?.onEvent(event)
       notice()
     }
@@ -418,6 +410,10 @@ export async function relay(file, options) {
     }
     if (records.length) {
       net.replace(staged)
+      for (const [i, row] of change.rows.entries()) {
+        const n = pages.record(row)
+        if (access) pages.compact(records[i], n)
+      }
       imported += records.length
       notice()
     }
