@@ -93,6 +93,8 @@ const update = await view.refresh(savedNetwork, savedPosition)
 
 ### Know when the relay needs more room
 
+On an invitation-only service, `RelayAccess.space` shows the last reported bytes and record counts against the limits for ordinary changes. The optional [space estimate](docs/protocol.md#invitation-only-service-access) rides on the existing authenticated history request. It exposes no names or activity logs. A service can omit it.
+
 The reference relay starts with a small pilot budget. You can enable periodic aggregate reports on standard output while it runs.
 
 ```sh

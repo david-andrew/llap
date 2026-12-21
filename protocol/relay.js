@@ -177,7 +177,23 @@ export async function relay(file, options) {
           }
         }
       }
-      if (route === 'GET /v1/events') return browse(url.searchParams, send)
+      if (route === 'GET /v1/events') {
+        if (access) {
+          const records = net.events.size
+          const { historyBytes, ordinaryBytes, ordinaryRecords } = budget.stats(records)
+          res.setHeader('Access-Control-Expose-Headers', 'LLAP-Space')
+          res.setHeader(
+            'LLAP-Space',
+            JSON.stringify({
+              bytes: historyBytes,
+              byteLimit: ordinaryBytes,
+              records,
+              recordLimit: ordinaryRecords,
+            }),
+          )
+        }
+        return browse(url.searchParams, send)
+      }
       if (route === 'GET /v1/updates') {
         if (listeners.size >= maxSubscribers)
           return send(503, { error: 'This relay is busy. Try again later.' })

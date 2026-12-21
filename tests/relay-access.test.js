@@ -20,6 +20,7 @@ import {
   accessOrigin,
   invitationText,
   readRelayInvitation,
+  readRelaySpace,
   answerRelay,
   RelayAccess,
   RelayDenied,
@@ -84,6 +85,51 @@ async function service(t, setup) {
     },
   }
 }
+
+test('a space estimate is optional and only visible to a signed-in reader', async (t) => {
+  const { base, r, fresh } = await service(t)
+  const url = base + '/v1/events'
+  const denied = await fetch(url)
+  assert.equal(denied.status, 401)
+  assert.equal(denied.headers.get('LLAP-Space'), null)
+  const { access } = await fresh()
+  assert.equal(access.space, undefined)
+  const page = await access.request(url)
+  assert.equal(page.status, 200)
+  assert.match(page.headers.get('Access-Control-Expose-Headers'), /LLAP-Space/)
+  const { historyBytes, ordinaryBytes, ordinaryRecords } = r.stats()
+  const expected = {
+    bytes: historyBytes,
+    byteLimit: ordinaryBytes,
+    records: 1,
+    recordLimit: ordinaryRecords,
+  }
+  assert.deepEqual(access.space, expected)
+  assert.ok(Object.isFrozen(access.space))
+  assert.deepEqual(readRelaySpace(JSON.stringify({ ...expected, recordLimit: 1, records: 2 })), {
+    ...expected,
+    recordLimit: 1,
+    records: 2,
+  })
+  access.close()
+  assert.equal(access.space, undefined)
+  for (const bad of [
+    null,
+    '',
+    '{',
+    ' '.repeat(512) + JSON.stringify(expected),
+    '{"bytes":0,"bytes":1,"byteLimit":10,"records":1,"recordLimit":2}',
+    ...[
+      { records: -1 },
+      { records: 1.1 },
+      { byteLimit: 0 },
+      { bytes: 2 ** 53 },
+      { bytes: '15' },
+      { unused: true },
+    ].map((diff) => JSON.stringify({ ...expected, ...diff })),
+  ])
+    assert.equal(readRelaySpace(bad), undefined)
+})
 
 test('an invitation belongs to a specific secure origin and expires separately from a graph link', async () => {
   const me = await identity()
