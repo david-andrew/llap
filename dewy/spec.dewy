@@ -8,7 +8,9 @@ from p"links.dewy" import (Half link_state)
 from p"meeting_vectors.dewy" import check_meetings
 from p"comparison.dewy" import (profile_words meeting_words fingerprint display_words device_words)
 from p"lib/graph.dewy" import (Edge Graph undirected traverse route lookup)
-from p"view.dewy" import (Network paths concerns can_converse gateways circles)
+from p"lib/flow.dewy" import (Arc max_flow)
+from p"connection.dewy" import (DatedNetwork evaluate_connection)
+from p"view.dewy" import (Network paths concerns can_converse gateways circles separate_paths connection_paths)
 
 $include_bytes(p"../words/english.txt") as english_data
 
@@ -164,4 +166,82 @@ alternative_paths = () => {
     $expect other.total =? 4 and other.edges =? 4
     net.frozen = [0]
     $expect circles(net 0).total =? 0
+}
+
+$test
+directed_flow = () => {
+    let arcs:array<Arc> = [
+        [source=0 target=1 capacity=5] [source=0 target=1 capacity=3]
+        [source=1 target=0 capacity=2] [source=1 target=2 capacity=7]
+        [source=0 target=2 capacity=1] [source=2 target=2 capacity=9]
+    ]
+    let exact = max_flow(3 arcs 0 2 8)
+    $expect exact.valid and not exact.more and exact.total =? 8
+    $expect same_numbers(exact.sent [5 2 0 7 1 0])
+    $expect exact.source_side.length =? 3
+    let small = max_flow(3 arcs 0 2 4)
+    $expect small.valid and small.more and small.total =? 4 and small.source_side.length =? 0
+    $expect not max_flow(3 arcs 0 0 6).valid
+    $expect not max_flow(2 arcs 0 1 6).valid
+    $expect not max_flow(3 arcs 0 2 (-1)).valid
+    $expect max_flow(3 arcs 0 2 0).more
+    $expect not max_flow(3 [] 0 2 0).more
+}
+
+
+$test
+disjoint_routes = () => {
+    let graph = undirected(6 [edge(0 1) edge(0 2) edge(1 3) edge(2 3) edge(1 4) edge(3 5) edge(4 5) edge(0 5)])
+    let net:Network = [links=graph blocks=[] frozen=[]]
+    let reports = separate_paths(net 0 [0 3 3 4 5] 5 2)
+    $expect reports.valid and not reports.more
+    $expect reports.paths.length =? 2
+    $expect same_numbers(reports.cut [1 2])
+    loop v in [0..reports.paths.length) {
+        if v =? 0 { $expect same_numbers(reports.paths[v] [0 1 4]) }
+        if v =? 1 { $expect same_numbers(reports.paths[v] [0 2 3]) }
+    }
+    let limited = separate_paths(net 0 [3 4] 5 1)
+    $expect limited.valid and limited.more and limited.cut.length =? 0
+    $expect not separate_paths(net 0 [3] 5 0).valid
+    let all = connection_paths(net 0 5 3)
+    $expect all.valid and not all.more and all.paths.length =? 3 and all.hops =? 1
+    let direct = connection_paths(net 0 5 1)
+    $expect direct.valid and direct.more and direct.paths.length =? 1
+    $expect separate_paths(net 0 [3 4] 0 2).paths.length =? 0
+    net.blocks = [edge(2 0)]
+    $expect connection_paths(net 0 5 2).paths.length =? 2
+    net.frozen = [1]
+    $expect separate_paths(net 0 [3 4] 5 2).paths.length =? 0
+    net.frozen = [5]
+    $expect connection_paths(net 0 5 1).hops =? -1
+    $expect not connection_paths(net 0 6 1).valid
+    $expect not connection_paths(net 0 5 17).valid
+}
+
+
+$test
+fresh_connections = () => {
+    let now:int64 = 8640000000
+    let cutoff:int64 = 864000000
+    let graph:DatedNetwork = [
+        size=5 blocks=[] frozen=[]
+        links=[
+            [left=0 right=3 checked=100]
+            [left=0 right=1 checked=cutoff] [left=1 right=3 checked=now]
+            [left=0 right=2 checked=now] [left=2 right=3 checked=now]
+        ]
+    ]
+    let current = evaluate_connection(graph 0 3 2 90 now)
+    $expect current.valid and current.allowed
+    $expect current.hops =? 1 and current.qualifying_hops =? 2
+    $expect evaluate_connection(graph 0 3 2 89 now).reason =? "shared"
+    $expect evaluate_connection(graph 0 3 3 0 now).allowed
+    $expect evaluate_connection(graph 0 4 1 90 now).reason =? "outside"
+    $expect evaluate_connection(graph 0 0 1 90 now).reason =? "root"
+    graph.blocks = [edge(0 2)]
+    $expect evaluate_connection(graph 0 3 1 89 now).reason =? "older"
+    $expect not evaluate_connection(graph 0 3 0 90 now).valid
+    $expect not evaluate_connection(graph 0 3 1 3651 now).valid
+    $expect not evaluate_connection(graph 0 3 1 90 (-1)).valid
 }

@@ -8,19 +8,47 @@ from p"meeting_vectors.dewy" import check_meetings
 from p"lib/encoding.dewy" import hex_bytes
 from p"comparison.dewy" import (profile_words meeting_words device_words)
 from p"lib/graph.dewy" import (Edge undirected route)
-from p"view.dewy" import (Network paths concerns can_converse gateways circles)
+from p"lib/flow.dewy" import (Arc max_flow)
+from p"connection.dewy" import (DatedNetwork DatedEdge evaluate_connection)
+from p"view.dewy" import (Network paths concerns can_converse gateways circles separate_paths connection_paths)
 
 let _edge = (i:int64 j:int64):>Edge => [left=i right=j]
+
+let _routes = (rows:array<array<int64>>):>string => {
+    let texts:array<string> = []
+    loop path in rows { texts.push(path as string) }
+    let body = texts.join(" ")
+    return "[{body}]"
+}
 
 let _next = (@seed:int64):>int64 => {
     seed = (seed * 16807) % 2147483647
     return seed
 }
 
+let _capacity_case = (initial:int64):>void => {
+    let seed = initial
+    let size = 2 + (_next(@seed) % 7)
+    let arcs:array<Arc> = []
+    loop step in [0..size * 4) {
+        let u = _next(@seed) % size
+        let v = _next(@seed) % size
+        let capacity = _next(@seed) % 12
+        arcs.push([source=u target=v capacity=capacity])
+    }
+    let result = max_flow(size arcs 0 (size - 1) (initial % 39))
+    let side:array<int64> = []
+    loop v in [0..result.source_side.length) {
+        if result.source_side[v] { side.push(v) }
+    }
+    printl"flow {result.valid} {result.total} {result.more}|{result.sent}|{side}"
+}
+
 let _graph_case = (initial:int64):>void => {
     let seed:int64 = initial
     let size = 6 + (_next(@seed) % 9)
     let links:array<Edge> = []
+    let checked:array<DatedEdge> = []
     let blocks:array<Edge> = []
     let reports:array<int64> = []
     let frozen:array<int64> = []
@@ -30,12 +58,17 @@ let _graph_case = (initial:int64):>void => {
         let j = i + 1
         loop j <? size {
             let roll = _next(@seed) % 16
-            if roll <? 4 { links.push(_edge(j i)) }
+            if roll <? 4 {
+                links.push(_edge(j i))
+                let date = ((i * 5 + j * 3 + initial) % 11) * 86400000
+                checked.push([left=i right=j checked=date])
+            }
             if roll =? 8 { blocks.push(_edge(i j)) }
             j += 1
         }
     }
     let net:Network = [links=undirected(size links) blocks=blocks frozen=frozen]
+    let dated:DatedNetwork = [size=size links=checked blocks=blocks frozen=frozen]
     loop viewer in [0..size) {
         let all = paths(net viewer)
         let group:array<int64> = [viewer (viewer + 1) % size (viewer + 2) % size]
@@ -47,6 +80,13 @@ let _graph_case = (initial:int64):>void => {
             let cuts = gateways(net viewer subject)
             let score = concerns(net viewer subject reports)
             printl"view {viewer} {subject} {path} {cuts} {score.reporters} {score.branches} {score.total}"
+            let bound = 1 + ((viewer + subject) % 3)
+            let routes = separate_paths(net viewer reports subject bound)
+            printl"reports {routes.valid} {routes.more}|{routes.cut}|{_routes(routes.paths)}"
+            let check = connection_paths(net viewer subject bound)
+            printl"connection {check.valid} {check.hops} {check.more}|{_routes(check.paths)}"
+            let decision = evaluate_connection(dated viewer subject bound (3 + subject % 5) 864000000)
+            printl"check {decision.valid} {decision.allowed} {decision.reason} {decision.hops} {decision.qualifying_hops}"
         }
     }
 }
@@ -66,5 +106,6 @@ let main = ():>void => {
     let box = "DW4Klckiyt_N3eHWSYE2yNm07djMCqsPlpvDT_qdPjc"
     printl"device {device_words(a a a box)}"
     printl"meetings {check_meetings()}"
+    loop seed in [1..97) { _capacity_case(seed) }
     loop seed in [1..17) { _graph_case(seed) }
 }

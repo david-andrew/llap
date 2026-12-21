@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+from p"lib/graph.dewy" import (Edge undirected lookup)
+from p"view.dewy" import (Network paths connection_paths)
+
+# Supply only active, mutually confirmed links. The last completed
+# confirmation of a link supplies its time, in Unix milliseconds.
+let DatedEdge:type = [left:int64 right:int64 checked:int64]
+let DatedNetwork:type = [size:int64 links:array<DatedEdge> blocks:array<Edge> frozen:array<int64>]
+let Decision:type = [valid:bool allowed:bool reason:string hops:int64 qualifying_hops:int64]
+
+let _invalid = ():>Decision => [valid=false allowed=false reason="invalid" hops=-1 qualifying_hops=-1]
+
+let _view = (net:DatedNetwork since:int64):>Network => {
+    let edges:array<Edge> = []
+    loop link in net.links {
+        if link.checked >=? since { edges.push([left=link.left right=link.right]) }
+    }
+    return [links=undirected(net.size edges) blocks=net.blocks frozen=net.frozen]
+}
+
+# Days zero includes all dates. The caller, rather than the subject,
+# selects the graph, clock, viewer, age and minimum route count.
+let evaluate_connection = (net:DatedNetwork viewer:int64 subject:int64 minimum:int64 days:int64 now:int64):>Decision => {
+    if viewer <? 0 or viewer >=? net.size or subject <? 0 or subject >=? net.size return _invalid()
+    if minimum <? 1 or minimum >? 16 or days <? 0 or days >? 3650 return _invalid()
+    if now <? 0 or now >? 9007199254740991 return _invalid()
+    loop link in net.links {
+        if link.left <? 0 or link.left >=? net.size or link.right <? 0 or link.right >=? net.size return _invalid()
+        if link.left =? link.right or link.checked <? 0 or link.checked >? 9007199254740991 return _invalid()
+    }
+    let full = _view(net 0)
+    let hops = lookup(paths(full viewer).distance subject)
+    if hops <? 0 return [valid=true allowed=false reason="outside" hops=-1 qualifying_hops=-1]
+    if hops =? 0 return [valid=true allowed=false reason="root" hops=0 qualifying_hops=-1]
+    let since = now - days * 86400000
+    if days >? 0 and since >? 0 { full = _view(net since) }
+    let recent = connection_paths(full viewer subject minimum)
+    if not recent.valid return _invalid()
+    let reason:string = "meets-policy"
+    if recent.hops <? 0 { reason = "older" }
+    else if recent.paths.length <? minimum { reason = "shared" }
+    return [valid=true allowed=reason =? "meets-policy" reason=reason hops=hops qualifying_hops=recent.hops]
+}

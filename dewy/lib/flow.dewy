@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Directed integer flows. Vertex IDs start at zero. Each arc owns two
+# residual entries, even for parallel or oppositely directed arcs.
+let Arc:type = [source:int64 target:int64 capacity:int64]
+let Flow:type = [
+    valid:bool total:int64 more:bool sent:array<int64> source_side:array<bool>
+]
+let _invalid = ():>Flow => [valid=false total=0 more=false sent=[] source_side=[]]
+
+let _append = (@neighbors:array<array<int64>> vertex:int64 index:int64):>void => {
+    if vertex >=? 0 and vertex <? neighbors.length {
+        let row = neighbors[vertex]
+        row.push(index)
+        neighbors[vertex] = row
+    }
+}
+
+let _reverse = (index:int64):>int64 => {
+    if index % 2 =? 0 return index + 1
+    return index - 1
+}
+
+# Return the entering residual edge of each reached vertex. The root
+# has marker -2, while vertices that cannot be reached have marker -1.
+let _search = (neighbors:array<array<int64>> to:array<int64> left:array<int64> source:int64 sink:int64):>array<int64> => {
+    let via:array<int64> = []
+    loop row in neighbors { via.push(-1) }
+    if source <? 0 or source >=? via.length return []
+    via[source] = -2
+    let queue:array<int64> = [source]
+    let head:int64 = 0
+    loop head <? queue.length {
+        let vertex = queue[head]
+        head += 1
+        if vertex <? 0 or vertex >=? neighbors.length return []
+        loop i in neighbors[vertex] {
+            if i >=? 0 and i <? left.length and i <? to.length and left[i] >? 0 {
+                let peer = to[i]
+                if peer >=? 0 and peer <? via.length and via[peer] =? -1 {
+                    via[peer] = i
+                    if peer =? sink return via
+                    queue.push(peer)
+                }
+            }
+        }
+    }
+    return via
+}
+
+# Edmonds-Karp with a caller-specified bound on the result. A final
+# search distinguishes an exact match at the bound from a lower bound.
+# Only an exact result has a minimum cut.
+let max_flow = (size:int64 arcs:array<Arc> source:int64 sink:int64 limit:int64):>Flow => {
+    if source <? 0 or source >=? size or sink <? 0 or sink >=? size return _invalid()
+    if source =? sink or limit <? 0 return _invalid()
+    let neighbors:array<array<int64>> = []
+    let to:array<int64> = []
+    let left:array<int64> = []
+    loop i in [0..size) { neighbors.push([]) }
+    loop arc in arcs {
+        let u = arc.source
+        let v = arc.target
+        if u <? 0 or u >=? size or v <? 0 or v >=? size or arc.capacity <? 0 return _invalid()
+        _append(@neighbors u to.length)
+        to.push(v)
+        left.push(arc.capacity)
+        _append(@neighbors v to.length)
+        to.push(u)
+        left.push(0)
+    }
+    let total:int64 = 0
+    let more:bool = false
+    let side:array<bool> = []
+    loop true {
+        let via = _search(neighbors to left source sink)
+        if sink <? 0 or sink >=? via.length return _invalid()
+        if via[sink] =? -1 {
+            loop index in via { side.push(index not =? -1) }
+            break
+        }
+        if total =? limit {
+            more = true
+            break
+        }
+        let at = sink
+        let amount = limit - total
+        let path:array<int64> = []
+        loop at not =? source {
+            if at <? 0 or at >=? via.length return _invalid()
+            let index = via[at]
+            if index <? 0 or index >=? left.length return _invalid()
+            if left[index] <? amount { amount = left[index] }
+            path.push(index)
+            let back = _reverse(index)
+            if back <? 0 or back >=? to.length return _invalid()
+            at = to[back]
+        }
+        loop index in path {
+            let back = _reverse(index)
+            if index <? 0 or index >=? left.length return _invalid()
+            if back <? 0 or back >=? left.length return _invalid()
+            left[index] = left[index] - amount
+            left[back] = left[back] + amount
+        }
+        total += amount
+    }
+    let sent:array<int64> = []
+    loop i in [0..arcs.length) {
+        let reverse = 2 * i + 1
+        if reverse <? 0 or reverse >=? left.length return _invalid()
+        sent.push(left[reverse])
+    }
+    return [valid=true total=total more=more sent=sent source_side=side]
+}

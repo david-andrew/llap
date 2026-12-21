@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+from p"graph.dewy" import (Graph traverse lookup)
+from p"flow.dewy" import (Arc max_flow)
+
+# Return as many paths from root to distinct targets as possible, sharing
+# only the root. The cut separates all targets, including those not used by
+# the chosen paths. An endpoint may itself be a member of the cut.
+let PathSet:type = [valid:bool paths:Graph cut:array<int64> more:bool]
+let _empty = (valid:bool):>PathSet => [valid=valid paths=[] cut=[] more=false]
+
+let vertex_paths = (graph:Graph root:int64 targets:array<int64> excluded:array<int64> limit:int64):>PathSet => {
+    if root <? 0 or root >=? graph.length or limit <? 0 return _empty(false)
+    let distances = traverse(graph root excluded).distance
+    if lookup(distances root) <? 0 return _empty(true)
+    let goal:array<bool> = []
+    loop row in graph { goal.push(false) }
+    loop target in targets {
+        if target >=? 0 and target <? goal.length and target not =? root { goal[target] = true }
+    }
+
+    # Split each vertex into entry and exit. A single unit crosses
+    # each such pair. Ordinary arcs can carry more than the entire flow.
+    let capacity = graph.length + 1
+    let source = 2 * root + 1
+    let sink = 2 * graph.length
+    let arcs:array<Arc> = []
+    loop vertex in [0..graph.length) {
+        if lookup(distances vertex) >=? 0 {
+            let entry = 2 * vertex
+            let out = entry + 1
+            if vertex not =? root { arcs.push([source=entry target=out capacity=1]) }
+            if vertex <? goal.length and goal[vertex] {
+                arcs.push([source=out target=sink capacity=capacity])
+            } else {
+                loop peer in graph[vertex] {
+                    if peer <? 0 or peer >=? graph.length return _empty(false)
+                    if peer not =? root and lookup(distances peer) >=? 0 {
+                        arcs.push([source=out target=2 * peer capacity=capacity])
+                    }
+                }
+            }
+        }
+    }
+    let result = max_flow(sink + 1 arcs source sink limit)
+    if not result.valid return _empty(false)
+    let cut:array<int64> = []
+    let onward:array<int64> = []
+    let first:array<int64> = []
+    loop v in [0..graph.length) {
+        onward.push(-1)
+        let entry = 2 * v
+        if not result.more and v not =? root {
+            if entry >=? 0 and entry + 1 <? result.source_side.length {
+                if result.source_side[entry] and not result.source_side[entry + 1] { cut.push(v) }
+            }
+        }
+    }
+    # An augmenting path may have replaced part of an earlier one.
+    # Trace the final flow, discarding any unconnected circulation.
+    loop i in [0..arcs.length) {
+        let arc = arcs[i]
+        if arc.source % 2 =? 1 and lookup(result.sent i) >? 0 {
+            let from_vertex = arc.source // 2
+            let peer = arc.target // 2
+            if from_vertex =? root { first.push(peer) }
+            else if from_vertex >=? 0 and from_vertex <? onward.length {
+                onward[from_vertex] = peer
+            }
+        }
+    }
+    let paths:Graph = []
+    loop start in first {
+        let path:array<int64> = [root]
+        let here = start
+        loop here not =? graph.length {
+            if here <? 0 or here >=? graph.length or path.length >=? graph.length return _empty(false)
+            path.push(here)
+            here = lookup(onward here)
+        }
+        paths.push(path)
+    }
+    if paths.length not =? result.total return _empty(false)
+    return [valid=true paths=paths cut=cut more=result.more]
+}

@@ -59,10 +59,49 @@ Pass only the latest active reporters **about that subject** to `concerns`. It c
 
 `circles` counts all reachable people except the viewer, visible edges, triangles through the viewer and how many people remain reachable after losing any single first link. `summary.label` maps each reachable person to the smallest ID in their group after removing the viewer. Other positions are −1. `summary.distances` counts people at each positive hop count. Two first links can meet again before the destination.
 
+## Check separate routes
+
+```dewy
+from p"lib/graph.dewy" import undirected
+from p"view.dewy" import (Network separate_paths connection_paths)
+let links = undirected(6 [
+    [left=0 right=1] [left=0 right=2] [left=1 right=3]
+    [left=2 right=3] [left=1 right=4] [left=3 right=5] [left=4 right=5]
+])
+let net:Network = [links=links blocks=[] frozen=[]]
+let reports = separate_paths(net 0 [3 4] 5 2)
+let check = connection_paths(net 0 5 2)
+```
+
+Check `valid` before using either result. Here the reports about 5 come from 3 and 4. Removing 5 leaves two routes to distinct reporters. Each route uses a different first link and no later intermediary in common. A greedy path through 1 to 3 would leave no route to 4. The flow calculation can change that first choice. Use −1 as the omitted vertex when no exclusion is needed.
+
+Both calls take a limit of 1–16. A true `more` means additional paths exist. Only when `more` is false does `reports.cut` give a minimum set of vertices that would disconnect all the reporters. It can include a reporter. For connections, both endpoints are shared and a direct edge counts once. A route measures connectivity. It cannot establish independent ownership, motive or honesty.
+
+## Check a time window
+
+```dewy
+from p"connection.dewy" import (DatedNetwork evaluate_connection)
+let current:DatedNetwork = [
+    size=4 blocks=[] frozen=[]
+    links=[
+        [left=0 right=3 checked=100]
+        [left=0 right=1 checked=864000000] [left=1 right=3 checked=8640000000]
+        [left=0 right=2 checked=8640000000] [left=2 right=3 checked=8640000000]
+    ]
+]
+let result = evaluate_connection(current 0 3 2 90 8640000000)
+```
+
+Supply one record per current mutual edge, with the last completed check-in in Unix milliseconds. Use the relying application's own verified graph and clock. The arguments after the graph are the viewer, subject, minimum separate routes, days (zero for any age) and current time. The example keeps a one-hop connection and applies a 90-day cutoff to the decision. The direct link is older. Both two-hop paths still qualify, including one checked exactly at the boundary.
+
+Read `valid`, then `allowed` and `reason`. Missing distances are −1. Reasons match [the JavaScript policy](../protocol/connection.js). A caller still has to authenticate the person making a request and check that the graph is current.
+
 ## Standalone library modules
 
 * [graph.dewy](lib/graph.dewy) builds undirected graphs, labels connected components, skips excluded vertices during breadth-first search and reconstructs individual routes.
+* [flow.dewy](lib/flow.dewy) computes a bounded maximum integer flow with a separate residual edge for each input arc. `max_flow(size arcs source sink limit)` returns the flow per arc in input order and, for exact results, the source side of a minimum cut. The test harness enumerates every cut in 96 small directed multigraphs and checks capacity and conservation.
+* [paths.dewy](lib/paths.dewy) combines the graph and flow modules to find vertex-disjoint paths from a single source to different targets with exclusions. It traces the final flow after any rerouting.
 * [encoding.dewy](lib/encoding.dewy) provides checked unsigned decimal parsing into a signed 64-bit integer, unsigned bit unpacking, hex rendering, bytewise ordering and unpadded base64url validation.
 * [sha256.dewy](lib/sha256.dewy) hashes a complete array of public bytes according to [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final). Checks include the [NIST digest examples](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf). This experimental code has had no independent review. Keep secret-key operations in established implementations.
 
-Each library module stands on its own and can be used independently of LLAP under [MPL 2.0](../LICENSE).
+The library modules can be used independently of LLAP under [MPL 2.0](../LICENSE).

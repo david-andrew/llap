@@ -5,6 +5,7 @@
 # Pure reader policy over a previously checked graph. Assign integer IDs in
 # bytewise public key order. Only mutually confirmed, active links are edges.
 from p"lib/graph.dewy" import (Edge Graph Routes lookup route traverse components)
+from p"lib/paths.dewy" import (PathSet vertex_paths)
 
 let Network:type = [links:Graph blocks:array<Edge> frozen:array<int64>]
 let Concerns:type = [reporters:int64 branches:int64 total:rational]
@@ -128,4 +129,32 @@ let circles = (net:Network viewer:int64):>Circles => {
     let alternative:int64 = 0
     loop label in labels { if lookup(direct label) >? 1 { alternative += 1 } }
     return [total=total groups=groups edges=edges alternative=alternative triangles=triangles label=labels distances=distances]
+}
+
+# Use omit = -1 when no subject needs to be removed. The reporting
+# viewer is never a source of independent evidence about someone else.
+let separate_paths = (net:Network viewer:int64 people:array<int64> omit:int64 limit:int64):>PathSet => {
+    if limit <? 1 or limit >? 16 return [valid=false paths=[] cut=[] more=false]
+    let excluded = exclusions(net viewer)
+    excluded.push(omit)
+    return vertex_paths(net.links viewer people excluded limit)
+}
+
+let Connections:type = [valid:bool hops:int64 paths:Graph more:bool]
+let connection_paths = (net:Network viewer:int64 subject:int64 limit:int64):>Connections => {
+    let result:Connections = [valid=false hops=-1 paths=[] more=false]
+    if limit <? 1 or limit >? 16 return result
+    if viewer <? 0 or viewer >=? net.links.length or subject <? 0 or subject >=? net.links.length return result
+    let distance = lookup(paths(net viewer).distance subject)
+    if distance <=? 0 return [valid=true hops=distance paths=[] more=false]
+    let around = separate_paths(net viewer net.links[subject] subject limit)
+    if not around.valid return result
+    let found:Graph = []
+    let more = around.more
+    if distance =? 1 { found.push([viewer subject]) }
+    loop path in around.paths {
+        if found.length <? limit { found.push([path... subject]) }
+        else { more = true }
+    }
+    return [valid=true hops=distance paths=found more=more]
 }
