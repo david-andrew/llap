@@ -282,3 +282,48 @@ test('a denied and a malformed request do not redeem a valid invitation', async 
   )
   assert.equal(s.r.net.events.size, 1)
 })
+
+test(
+  'an open count stream renews without pausing and reports a real service interruption',
+  { timeout: 10000 },
+  async (t) => {
+    const s = await service(t)
+    const login = s.r.access.login
+    let calls = 0
+    // Shorten just the advertised lifetime of the first local session.
+    s.r.access.login = async (proof) => {
+      const result = await login(proof)
+      if (++calls === 1) result.until = Date.now() + 2000
+      return result
+    }
+    const { access, me } = await s.fresh()
+    const ready = Promise.withResolvers(),
+      updated = Promise.withResolvers(),
+      paused = Promise.withResolvers()
+    const seen = []
+    let pauses = 0
+    const stream = access.watch(
+      (n) => {
+        seen.push(n)
+        if (n === 1 && calls === 2) ready.resolve()
+        if (n === 2) updated.resolve()
+      },
+      () => {
+        pauses++
+        paused.resolve()
+      },
+    )
+    t.after(() => access.close())
+    await ready.promise
+    assert.deepEqual(seen, [1, 1])
+    assert.equal(calls, 2)
+    assert.equal(pauses, 0)
+    assert.equal((await s.publish(access, me, post('first post after renewal'))).status, 200)
+    await updated.promise
+    assert.deepEqual(seen, [1, 1, 2])
+    await s.restart()
+    await paused.promise
+    assert.equal(pauses, 1)
+    stream.close()
+  },
+)

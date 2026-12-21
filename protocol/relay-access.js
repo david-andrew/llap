@@ -134,6 +134,7 @@ export class RelayAccess {
   #origin
   #me
   #session
+  #renewAt = 0
   #pending
   #lifetime = new AbortController()
   constructor(origin, me) {
@@ -157,13 +158,17 @@ export class RelayAccess {
       await fetch(this.#origin + '/v1/access/session', { ...init, ...post(proof) }),
     )
     signal.throwIfAborted()
+    const now = Date.now()
     if (
       !matches(result, { token: id, until: instant, canInvite: boolean }) ||
-      result.until <= Date.now() ||
-      result.until > Date.now() + 20 * 60_000
+      result.until <= now + 1000 ||
+      result.until > now + 20 * 60_000
     )
       throw unavailable()
     this.#session = result
+    // Leave room for a small clock difference and reconnect before the
+    // service ends the count stream. The service still enforces its expiry.
+    this.#renewAt = now + Math.floor((result.until - now) * 0.85)
   }
   async connect(invitation = null, signal) {
     this.#lifetime.signal.throwIfAborted()
@@ -172,7 +177,7 @@ export class RelayAccess {
       throw unavailable()
     if (invitation && (this.#pending || this.#session))
       throw Error('Open this invitation in a new relay connection.')
-    if (this.#session?.until > Date.now() + 5000) return
+    if (this.#session && this.#renewAt > Date.now()) return
     if (!this.#pending) {
       const signals = [this.#lifetime.signal, AbortSignal.timeout(15_000)]
       if (signal) signals.push(signal)
@@ -235,6 +240,8 @@ export class RelayAccess {
       const attempt = new AbortController()
       const timeout = () => attempt.abort()
       let timer = setTimeout(timeout, 20_000),
+        renewal,
+        rotating = false,
         reader
       try {
         const response = await access.request(access.origin + '/v1/updates', {
@@ -247,6 +254,11 @@ export class RelayAccess {
         )
           throw Error('Live updates are unavailable.')
         reader = response.body.getReader()
+        const rotate = () => {
+          if (signal.aborted || attempt.signal.aborted) return
+          rotating = true
+          attempt.abort()
+        }
         const decode = new TextDecoder('utf-8', { fatal: true })
         let buffer = ''
         for (;;) {
@@ -267,21 +279,25 @@ export class RelayAccess {
           }
           if (buffer.length > 256) throw Error('Unexpected update stream.')
           if (latest !== undefined && !signal.aborted) {
+            // The next stream starts with a fresh count. A failed replacement
+            // pauses the application as usual. Don't mask a real disconnect.
+            renewal ??= setTimeout(rotate, Math.max(100, access.#renewAt - Date.now()))
             backoff = 1000
             changed(latest)
           }
         }
-        if (!signal.aborted) paused()
+        if (!signal.aborted && !rotating) paused()
       } catch (error) {
-        if (!signal.aborted) paused(error)
+        if (!signal.aborted && !rotating) paused(error)
         if (error instanceof RelayDenied) backoff = 60_000
       } finally {
         clearTimeout(timer)
+        clearTimeout(renewal)
         attempt.abort()
         if (reader) void reader.cancel().catch(() => {})
         if (!signal.aborted) {
-          retry = setTimeout(() => void run(access), backoff)
-          backoff = Math.min(60000, backoff * 2)
+          retry = setTimeout(() => void run(access), rotating ? 0 : backoff)
+          if (!rotating) backoff = Math.min(60000, backoff * 2)
         }
       }
     }
