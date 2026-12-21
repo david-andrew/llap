@@ -10,6 +10,7 @@ import { encode } from '../../protocol/events.js'
 import { parseJson } from '../../protocol/codec.js'
 import { Network, sync } from '../../protocol/network.js'
 import { sourceAddress } from '../../protocol/sources.js'
+import { fileReader } from '../network-file.js'
 
 // This example serves exactly the files needed for the approval flow.
 // Keep server code, the network and the protected response off the web root.
@@ -55,6 +56,9 @@ export function createClub({ origin, provider = 'https://302.social', policy, lo
   const rules = connectionPolicy(policy)
   if (!validOrigin(origin) || !validOrigin(provider) || typeof loadNetwork !== 'function')
     throw Error('Set the HTTPS origins and the network reader.')
+  const pin = loadNetwork.pin
+  if (pin && rules.root !== pin.root)
+    throw Error('Use the starting profile from your network file settings.')
   const pending = new Map()
 
   return async function handle(req, res) {
@@ -97,6 +101,7 @@ export function createClub({ origin, provider = 'https://302.social', policy, lo
     const check = pending.get(session)
     // Take the single-use entry synchronously, before any asynchronous work.
     pending.delete(session)
+    if (pin && now >= pin.until && req.url !== '/api/cancel') return reply(503)
     if (req.url !== '/api/start' && !check) return reply(401)
     let body
     try {
@@ -120,6 +125,7 @@ export function createClub({ origin, provider = 'https://302.social', policy, lo
         provider,
         minimum: rules.minimum,
         days: rules.days,
+        ...(pin ? { fileUntil: pin.until } : {}),
       })
     }
     if (req.url === '/api/cancel') return reply(200)
@@ -134,6 +140,7 @@ export function createClub({ origin, provider = 'https://302.social', policy, lo
         }
       })
       // A one-off action. Do not return the route, reports, key or a reusable pass.
+      if (pin && Date.now() >= pin.until) return reply(503)
       return reply(
         200,
         allowed
@@ -146,23 +153,35 @@ export function createClub({ origin, provider = 'https://302.social', policy, lo
   }
 }
 
-if (import.meta.main) {
-  const { APP_ORIGIN, ROOT, PROVIDER, RELAY, MINIMUM = '1', DAYS, PORT = '3030' } = process.env
-  const club = createClub({
+export function configuredClub(env) {
+  const { APP_ORIGIN, ROOT, PROVIDER, RELAY, MINIMUM = '1', DAYS, LLAP_FILE, LLAP_PIN } = env
+  const fromFile = LLAP_FILE !== undefined || LLAP_PIN !== undefined
+  if (fromFile && (RELAY !== undefined || ROOT !== undefined))
+    throw Error('Choose either LLAP_FILE and LLAP_PIN or a relay and a starting key.')
+  const loadNetwork = fromFile
+    ? fileReader(LLAP_FILE, LLAP_PIN)
+    : relayReader(RELAY ?? 'http://127.0.0.1:3020')
+  return createClub({
     origin: APP_ORIGIN,
     provider: PROVIDER,
     policy: {
-      root: ROOT,
+      root: fromFile ? loadNetwork.pin.root : ROOT,
       minimum: Number(MINIMUM),
       days: DAYS === undefined ? null : Number(DAYS),
     },
-    loadNetwork: relayReader(RELAY ?? 'http://127.0.0.1:3020'),
+    loadNetwork,
   })
-  createServer({ requestTimeout: 15000, headersTimeout: 10000 }, club).listen(
+}
+if (import.meta.main) {
+  const { PORT = '3030', APP_ORIGIN } = process.env
+  const club = configuredClub(process.env)
+  const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, club).listen(
     Number(PORT),
     '127.0.0.1',
     () => {
-      console.log('Serve ' + APP_ORIGIN + ' by proxying to http://127.0.0.1:' + PORT)
+      console.log(
+        'Serve ' + APP_ORIGIN + ' by proxying to http://127.0.0.1:' + server.address().port,
+      )
     },
   )
 }

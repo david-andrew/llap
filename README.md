@@ -200,6 +200,30 @@ if (allowed) showSchedule()
 
 This example is for a single-process pilot. Rate-limit requests at the proxy. Keep authorization decisions private and tied to one action. A relay can omit a recent change and someone can control several accounts. Check with people directly for important decisions. The browser approval flow reveals a stable profile key to the requesting site.
 
+### Run the check without a relay
+
+For a short event with a stable guest list, the organizer can select a signed public history and an explicit deadline. In 302.social on the organizer’s own browser profile, open **Settings → Exchange updates → Use in an app I run**. Choose a deadline, save the network file and copy the settings. The settings contain a public profile ID, an exact history checkpoint and an absolute deadline. Keep the file outside your web root. Never use a backup or let the visitor choose this input.
+
+```sh
+# Put the copied JSON between the single quotes.
+LLAP_PIN='YOUR_COPIED_SETTINGS'
+node examples/check.js --file ./302-update.llap "$LLAP_PIN" https://garden.example
+APP_ORIGIN=https://garden.example LLAP_FILE=./302-update.llap LLAP_PIN="$LLAP_PIN" node examples/club/server.js
+```
+
+For your own service, use the [file adapter](examples/network-file.js) from Node or [networkFile](protocol/network-file.js) with a function that reopens your chosen file as a Uint8Array. A subsequent approval checks the file again. An absent, different or expired copy stops the check. To use a new export, restart with its matching settings.
+
+```js
+import { fileReader } from './examples/network-file.js'
+import { connectionCheck } from './protocol/connection.js'
+const load = fileReader(process.env.LLAP_FILE, process.env.LLAP_PIN)
+const attempt = connectionCheck('https://garden.example', { root: load.pin.root })
+// Keep the attempt in the originating server session until consent.
+const { allowed } = await attempt.check(proof, load)
+```
+
+**A saved network can miss later blocks and new links.** Keep the window short. The [deadline](docs/protocol.md#using-a-fixed-copy-for-a-local-check) governs only this service. The history itself remains readable. Stop the service to end all pending checks. Choose a current source if changes need to take effect during the event.
+
 ## Carry an update through another service
 
 [Encrypted delivery](docs/protocol.md#encrypted-delivery-through-another-channel) wraps a signed public history for the other members of a current conversation. A file or another messenger can carry the result. Ask before sharing the public history. The carrier can see recipient slot IDs and file size. Profiles that receive the update can see the whole public log. Ordinary mail envelopes still protect the message contents.

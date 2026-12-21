@@ -25,7 +25,7 @@ async function prepare() {
   output.textContent = 'Getting ready…'
   try {
     challenge = await post('start')
-    const { provider, minimum, days } = challenge
+    const { provider, minimum, days, fileUntil } = challenge
     document.querySelector('#provider').textContent =
       'You’ll choose whether to share your public ID and a one-time signature from ' +
       provider +
@@ -38,6 +38,11 @@ async function prepare() {
         ? ' Each link must have been checked in the last ' +
           days +
           (days === 1 ? ' day.' : ' days.')
+        : '') +
+      (fileUntil
+        ? ' The garden is using a saved copy until ' +
+          new Date(fileUntil).toLocaleString() +
+          '. It may miss later changes.'
         : '')
     button.textContent = 'Check my connection'
     output.textContent = ''
@@ -50,7 +55,8 @@ async function prepare() {
   }
 }
 button.onclick = async () => {
-  if (!challenge || challenge.request.until <= Date.now()) return prepare()
+  if (!challenge || challenge.request.until <= Date.now() || challenge.fileUntil <= Date.now())
+    return prepare()
   button.disabled = true
   const { provider, request } = challenge
   challenge = null

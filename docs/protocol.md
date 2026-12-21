@@ -381,6 +381,18 @@ In the JavaScript reference, `connectionPaths(net, root, id, {since, limit})` li
 
 Several keys can belong to the same person, several people can coordinate, clocks can be wrong, and a source can hide revocations. A new participant may have few paths. These rules measure the structure and reported recency of one copy. They provide no universal personhood judgment. Offer a human review for people left out.
 
+### Using a fixed copy for a local check
+
+A service willing to miss subsequent changes can use a complete [signed transfer](#browser-transfers-and-replica-reconciliation) from its own starting profile for a limited time. This is an operator decision. The applicant never selects the file, deadline, starting key or checkpoint.
+
+Keep the file outside the web root. Independently provision the server with local settings `{root,tip,until}`. The root is the chosen full profile key, tip is the exact log checkpoint and until is an absolute Unix millisecond deadline selected by the operator. These settings add no new wire data or signature. Never infer the deadline from the file modification time, the time of a restart or a claimed event time.
+
+1. Check that the deadline is still in the future. Reveal to the person that the decision uses a fixed copy and when the server will stop using it. Keep keys, paths, history and the checkpoint off the response.
+2. After checking the single-use account proof, read the file again and check the complete signed transfer. Its sender must be the selected root and its verified log checkpoint must exactly match the selected tip. Reusing an earlier verification is valid only on byte-for-byte identical input. Stop on any mismatch, missing file, unreadable data or expired deadline.
+3. Check both deadlines again and apply the normal connection rule to that copy. A later link, block, device removal or signing conflict can be missing. Keep the window short. To update the network, replace the file and settings together and discard outstanding attempts. To stop using this copy, remove it or stop the service.
+
+The deadline limits use by a cooperating service. It cannot recall files or establish that any record is current. Choose a live source for actions where a missed change is unacceptable.
+
 ### Browser approval
 
 This optional transport carries exactly the same request and response. The verifier retains its challenge in the session where the user initiated the check. Both sites must use canonical HTTPS origins and top-level windows. Use exact [postMessage target origins and source checks](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage). Do not use wildcard destinations. Accept only browser-delivered messages from the expected peer window and origin. Accept one exchange per window.
