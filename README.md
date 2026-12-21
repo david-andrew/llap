@@ -81,6 +81,10 @@ const latest = await updateAuthor(previous, checked)
 
 Keep editions in the reader's private subscriptions, separate from the event log. The first key must come from somewhere the reader trusts. A signature verifies the key behind the publication. A self-chosen name or bio cannot establish a public identity. See [writer pages](docs/protocol.md#writer-pages).
 
+## Show people how links matter
+
+Use [circles and previews](protocol/reach.js) on a verified graph. `circles(net, viewer)` counts people and links in reach, distances, triangles through the viewer and how many people stay reachable if any one of the viewer’s direct links ends. `previewCut(net, viewer, peer, block, groups)` lists lost and gained paths, the remaining route to the other person and which supplied conversation rosters change eligibility. These are [local predictions](docs/protocol.md#first-link-alternatives-and-change-previews). No event is created.
+
 ## Verify account control
 
 A profile ID is public. Someone typing it into a login form proves nothing. Use a one-time challenge and check a fresh local graph. The [working example](examples/check.js) takes the relay URL, your own trusted root key and the requesting app's HTTPS origin.

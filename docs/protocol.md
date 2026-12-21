@@ -157,6 +157,12 @@ Use a unit-capacity edge between the entry and exit of every remaining vertex ex
 
 The routes show how the viewer could reach separate reporters. A shared intermediary is a dependency worth checking in person. Reports never change graph membership, and connectivity alone cannot establish independent testimony. Optional display preferences are private to each reader.
 
+### First-link alternatives and change previews
+
+To describe the consequences of losing one direct link, start with the current viewer’s reachable graph. Remove the viewer and find its remaining connected components. Count the viewer’s original direct neighbors in each. If a component has two or more, any one **direct link from the viewer** can disappear without costing the viewer access to anyone in that component. With one neighbor, losing that link disconnects the whole component. A new mutual link to a second member would add another way in. This measure says nothing about losing an intermediary or several links at once.
+
+For a private preview of a specific cut, remove the undirected edge on a temporary graph and set only the viewer’s block flag as requested. Preserve any reciprocal block. Compare reachable profiles before and after. Check conversation eligibility from every member’s viewpoint on both graphs. The viewer can still reach a person whose path back is missing. Do not publish a prediction, substitute it for a verified event or treat it as permission to communicate. A replica with different information may see different results.
+
 ## Consensus extension
 
 Consensus describes agreement visible from one profile. It never establishes truth, grants a capability, or imposes a penalty. A client can ignore this entire extension. A conforming participant uses signed `app` events with namespace `llap.consensus.v1` and a JSON object in data. Apply the same unambiguous parsing and length rules as for other records. Ignore unknown and invalid shapes. The entire serialized data string must fit 4,096 UTF-16 code units.
