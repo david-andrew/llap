@@ -1,49 +1,37 @@
-import {
-  canon,
-  hash,
-  encode,
-  codeFor,
-  sign,
-  verify,
-  type Identity,
-  type Wire,
-  type Body,
-  type SignedEvent,
-} from './events.ts'
-export { sync, type Page } from './history.ts'
+import { canon, hash, encode, codeFor, sign, verify } from './events.js'
+export { sync } from './history.js'
 export class HistoryConflict extends Error {}
 // A valid statement may have lost its context before two replicas met.
 class Superseded extends Error {}
-type Of<K extends Body['type']> = Extract<Body, { type: K }>
-export type Profile = Of<'profile'> & { code: string; id: string }
+
 export const windowMs = 10 * 60_000
-const pair = (a: string, b: string) => a + '/' + b
+const pair = (a, b) => a + '/' + b
 export class Network {
   // One digest per verified log prefix. Local order is meaningful only for this replica.
-  checkpoints: string[] = []
+  checkpoints = []
   get tip() {
     return this.checkpoints.at(-1) ?? null
   }
-  events = new Map<string, SignedEvent>()
-  archived = new Set<string>()
-  forks = new Map<string, string[]>();
+  events = new Map()
+  archived = new Set()
+  forks = new Map();
   *activeEvents() {
     for (const e of this.events.values())
       if (!this.archived.has(e.id) && !this.forks.has(e.author)) yield e
   }
-  heads = new Map<string, string>()
-  people = new Map<string, Profile>()
-  edges = new Map<string, Set<string>>()
-  renewed = new Set<string>()
-  checked = new Map<string, number>()
-  meets = new Map<string, SignedEvent>()
-  private confirmations = new Map<string, SignedEvent[]>()
-  cuts = new Map<string, string>()
-  blocks = new Set<string>()
-  reports = new Map<string, Of<'report'> & { author: string }>()
-  votes = new Map<string, number>()
-  removed = new Set<string>()
-  messages = new Set<string>()
+  heads = new Map()
+  people = new Map()
+  edges = new Map()
+  renewed = new Set()
+  checked = new Map()
+  meets = new Map()
+  confirmations = new Map()
+  cuts = new Map()
+  blocks = new Set()
+  reports = new Map()
+  votes = new Map()
+  removed = new Set()
+  messages = new Set()
   copy() {
     const next = new Network()
     next.checkpoints = [...this.checkpoints]
@@ -65,7 +53,7 @@ export class Network {
     next.messages = new Set(this.messages)
     return next
   }
-  replace(next: Network) {
+  replace(next) {
     if (
       next.events.size < this.events.size ||
       (next.checkpoints[this.events.size - 1] ?? null) !== this.tip
@@ -73,12 +61,10 @@ export class Network {
       throw new HistoryConflict('Refusing to replace an existing history.')
     Object.assign(this, next)
   }
-  epoch(a: string, b: string) {
-    return [this.cuts.get(pair(a, b)), this.cuts.get(pair(b, a))]
-      .filter((s): s is string => !!s)
-      .sort()
+  epoch(a, b) {
+    return [this.cuts.get(pair(a, b)), this.cuts.get(pair(b, a))].filter((s) => !!s).sort()
   }
-  blocked(a: string, b: string) {
+  blocked(a, b) {
     return (
       this.forks.has(a) ||
       this.forks.has(b) ||
@@ -86,29 +72,29 @@ export class Network {
       this.blocks.has(pair(b, a))
     )
   }
-  pending(a: string, b: string) {
+  pending(a, b) {
     const meet = this.meets.get(pair(a, b))
     return !this.blocked(a, b) && meet && Math.abs(Date.now() - meet.time) < windowMs
   }
   // Paths exclude people blocked by or blocking the viewer. An optional omission
   // lets a client ask whether it would still know a reporter without the subject.
-  paths(root: string, omit?: string) {
-    const paths = new Map<string, string[]>()
+  paths(root, omit) {
+    const paths = new Map()
     if (!this.people.has(root) || this.forks.has(root) || root === omit) return paths
     paths.set(root, [root])
     for (const [id, path] of paths)
-      for (const next of [...this.edges.get(id)!].sort())
+      for (const next of [...this.edges.get(id)].sort())
         if (!paths.has(next) && next !== omit && !this.blocked(root, next))
           paths.set(next, [...path, next])
     return paths
   }
-  canMessage(from: string, to: string) {
+  canMessage(from, to) {
     return from !== to && this.paths(from).has(to) && this.paths(to).has(from)
   }
-  concerns(root: string, subject: string) {
+  concerns(root, subject) {
     const paths = this.paths(root, subject),
       full = this.paths(root)
-    const branches = new Map<string, number>()
+    const branches = new Map()
     const sources = []
     for (const r of this.reports.values()) {
       if (r.to !== subject || !full.has(r.author)) continue
@@ -124,30 +110,26 @@ export class Network {
     return { sources, branches: branches.size, total }
   }
   // Which intermediaries, individually removed, would break this path entirely?
-  gateways(root: string, subject: string) {
+  gateways(root, subject) {
     return (this.paths(root).get(subject) ?? [])
       .slice(1, -1)
       .filter((v) => !this.paths(root, v).has(subject))
   }
-  async make(who: Identity, body: Body, time?: number) {
+  async make(who, body, time) {
     if (this.forks.has(who.id))
       throw new HistoryConflict(
         'This key has conflicting histories. Start a fresh profile and relink in person.',
       )
     return sign(who, this.heads.get(who.id) ?? null, body, time)
   }
-  async ingest(input: unknown, fresh = false, persist?: (e: SignedEvent) => void) {
+  async ingest(input, fresh = false, persist) {
     return this.accept(input, fresh ? 'fresh' : 'strict', persist)
   }
   // Reserved for complete historical streams. Current writes always use ingest.
-  async replay(input: unknown) {
+  async replay(input) {
     return this.accept(input, 'replay')
   }
-  private async accept(
-    input: unknown,
-    mode: 'fresh' | 'strict' | 'replay',
-    persist?: (e: SignedEvent) => void,
-  ) {
+  async accept(input, mode, persist) {
     const event = await verify(input)
     const code = event.body.type === 'profile' ? await codeFor(event.author) : ''
     // Each mutable step below is synchronous. If another ingestion won the
@@ -185,18 +167,18 @@ export class Network {
       return event
     }
   }
-  private quarantine(e: SignedEvent) {
+  quarantine(e) {
     const a = e.author
     if (!this.forks.has(a)) {
       const sibling = [...this.events.values()].find(
         (v) => v.id !== e.id && v.author === a && v.prev === e.prev,
       )
-      this.forks.set(a, [sibling?.id ?? this.heads.get(a)!, e.id].sort())
+      this.forks.set(a, [sibling?.id ?? this.heads.get(a), e.id].sort())
       for (const other of this.edges.get(a) ?? []) this.edges.get(other)?.delete(a)
       this.edges.get(a)?.clear()
     }
   }
-  private validate(e: SignedEvent, fresh: boolean) {
+  validate(e, fresh) {
     const { author: a, body: b, time } = e
     if (time > Date.now() + 120000 || (fresh && b.type === 'meet' && time < Date.now() - windowMs))
       throw Error('Check your clock and try again.')
@@ -218,7 +200,7 @@ export class Network {
         if (target.author !== a) throw Error('Only the author can remove this.')
       } else {
         // A reply to an intermediary cannot reopen an inaccessible root thread.
-        let ancestor: SignedEvent | undefined = target
+        let ancestor = target
         while (ancestor) {
           if (
             (ancestor.author !== a && !this.canMessage(a, ancestor.author)) ||
@@ -265,7 +247,7 @@ export class Network {
   }
   // The same two streams can arrive interleaved differently. Pair a ceremony
   // exactly once in (signed time, record ID) order within its cut epoch.
-  private confirm(e: SignedEvent, t: string) {
+  confirm(e, t) {
     const a = e.author,
       key = [a, t].sort().join('/')
     const history = [...(this.confirmations.get(key) ?? []), e].sort(
@@ -277,7 +259,7 @@ export class Network {
       [t, a],
     ]) {
       this.meets.delete(pair(p, q))
-      this.edges.get(p)!.delete(q)
+      this.edges.get(p).delete(q)
       this.renewed.delete(pair(p, q))
       this.checked.delete(pair(p, q))
     }
@@ -291,15 +273,15 @@ export class Network {
           [a, t],
           [t, a],
         ]) {
-          if (this.edges.get(u)!.has(v)) this.renewed.add(pair(u, v))
-          this.edges.get(u)!.add(v)
+          if (this.edges.get(u).has(v)) this.renewed.add(pair(u, v))
+          this.edges.get(u).add(v)
           this.checked.set(pair(u, v), event.time)
           this.meets.delete(pair(u, v))
         }
       }
     }
   }
-  private apply(e: SignedEvent, code: string) {
+  apply(e, code) {
     const { author: a, body: b, time } = e
     switch (b.type) {
       case 'profile': {
@@ -322,8 +304,8 @@ export class Network {
         else this.blocks.delete(pair(a, t))
         this.checked.delete(pair(a, t))
         this.checked.delete(pair(t, a))
-        this.edges.get(a)!.delete(t)
-        this.edges.get(t)!.delete(a)
+        this.edges.get(a).delete(t)
+        this.edges.get(t).delete(a)
         this.meets.delete(pair(a, t))
         this.meets.delete(pair(t, a))
         break
@@ -348,6 +330,6 @@ export class Network {
     this.heads.set(a, e.id)
   }
 }
-export function wireOf({ id: _, ...wire }: SignedEvent): Wire {
+export function wireOf({ id: _, ...wire }) {
   return wire
 }

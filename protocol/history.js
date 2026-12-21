@@ -1,15 +1,7 @@
-import { maxBatch, readResponse } from './codec.ts'
-import { wireOf, type Network } from './network.ts'
-import type { Wire } from './events.ts'
+import { maxBatch, readResponse } from './codec.js'
+import { wireOf } from './network.js'
 
-export type Page = {
-  events: Wire[]
-  next: number
-  more: boolean
-  previous: string | null
-  tip: string | null
-}
-export async function fetchPage(base: string, cursor: number) {
+export async function fetchPage(base, cursor) {
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw Error('Invalid starting position.')
   const response = await fetch(base.replace(/\/$/, '') + '/v1/events?after=' + cursor, {
     cache: 'no-store',
@@ -18,7 +10,7 @@ export async function fetchPage(base: string, cursor: number) {
     redirect: 'error',
     signal: AbortSignal.timeout(12000),
   })
-  const page = (await readResponse(response)) as Page
+  const page = await readResponse(response)
   if (
     !page ||
     !Array.isArray(page.events) ||
@@ -34,11 +26,11 @@ export async function fetchPage(base: string, cursor: number) {
 
 // Verify all pages against an isolated view. Publish one coherent result, even
 // if a late signature, dependency or history checkpoint is invalid.
-export async function sync(net: Network, base = '', cursor = 0, onEvent?: (w: Wire) => void) {
+export async function sync(net, base = '', cursor = 0, onEvent) {
   const start = net.events.size
   if (cursor !== start) throw Error('Use a cursor from the same relay and graph.')
   const next = net.copy()
-  const records: Wire[] = []
+  const records = []
   for (;;) {
     const page = await fetchPage(base, cursor)
     if (page.previous !== next.tip) throw Error('The relay history changed. Keep your local copy.')

@@ -1,18 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { identity, verify, encrypt, decrypt, sign, codeFor, type Body } from '../protocol/events.ts'
-import { Network, windowMs, wireOf, sync } from '../protocol/network.ts'
-import { relay } from '../protocol/relay.ts'
+import { identity, verify, encrypt, decrypt, sign, codeFor } from '../protocol/events.js'
+import { Network, windowMs, wireOf, sync } from '../protocol/network.js'
+import { relay } from '../protocol/relay.js'
 import { once } from 'node:events'
 
 async function setup(n = 3) {
   const net = new Network(),
     keys = await Promise.all(Array.from({ length: n }, () => identity()))
   const ids = keys.map((k) => k.id)
-  const send = async (i: number, b: Body, t?: number) => net.ingest(await net.make(keys[i], b, t))
-  const meet = (i: number, j: number, t?: number) =>
+  const send = async (i, b, t) => net.ingest(await net.make(keys[i], b, t))
+  const meet = (i, j, t) =>
     send(i, { type: 'meet', to: ids[j], epoch: net.epoch(ids[i], ids[j]) }, t)
-  const link = async (i: number, j: number, t?: number) => {
+  const link = async (i, j, t) => {
     await meet(i, j, t)
     await meet(j, i, t)
   }
@@ -47,7 +47,7 @@ test('two recent attestations required, withdrawal invalidates both, reconfirmat
   assert.deepEqual(net.paths(a).get(b), [a, b])
   await link(1, 2)
   assert.deepEqual(net.paths(a).get(c), [a, b, c])
-  const prior = net.checked.get(a + '/' + b)!
+  const prior = net.checked.get(a + '/' + b)
   await link(0, 1, prior + 2000)
   assert.equal(net.checked.get(a + '/' + b), prior + 2000)
   await send(1, { type: 'cut', to: a, block: false })
@@ -129,8 +129,8 @@ test('independent relays exchange signed records and enforce cuts', async (t) =>
     two.close()
     server.close()
   })
-  const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port
-  async function publish(w: unknown) {
+  const url = 'http://127.0.0.1:' + server.address().port
+  async function publish(w) {
     return fetch(url + '/v1/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -165,7 +165,7 @@ test('a recipient can exclude an intermediary without the sender blocking it', a
   assert.equal(net.canMessage(a, d), false)
   await assert.rejects(send(0, await encrypt(keys[0], d, keys[3].box, 'requires both paths')))
 })
-import { challenge, answerRequest } from '../protocol/membership.ts'
+import { challenge, answerRequest } from '../protocol/membership.js'
 test('another app can check account control with a single-use, origin-bound request', async () => {
   const {
     link,
@@ -204,7 +204,7 @@ test('unrelated profiles cannot reply, rate, report or remove a post', async () 
   await send(0, { type: 'remove', parent: p.id })
   assert.ok(net.removed.has(p.id))
 })
-import { extension } from '../protocol/extensions.ts'
+import { extension } from '../protocol/extensions.js'
 test('a client can consume application records without loading peer code', async () => {
   const {
     net,
@@ -226,13 +226,13 @@ test('a client can consume application records without loading peer code', async
   )
 })
 import { readFileSync } from 'node:fs'
-import { readQr } from '../protocol/events.ts'
+import { readQr } from '../protocol/events.js'
 test('published wire vectors replay identically', async () => {
   const v = JSON.parse(readFileSync(new URL('../docs/vectors.json', import.meta.url), 'utf8'))
   const state = new Network()
   for (const w of v.events) await state.ingest(w)
   assert.deepEqual([...state.events.keys()], v.ids)
-  const root = readQr(v.qr)!
+  const root = readQr(v.qr)
   assert.equal(await codeFor(root), v.manual)
   assert.equal(state.paths(root).size, 2)
 })
@@ -252,7 +252,7 @@ test('SQLite replay restores profiles and links after restart', async (t) => {
   const r = await relay(file)
   const server = r.app.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const url = 'http://127.0.0.1:' + server.address().port
   try {
     for (const e of net.events.values()) {
       const result = await fetch(url + '/v1/events', {

@@ -1,32 +1,27 @@
-import { z } from 'zod'
-import { maxBundleBytes, maxBatch, parseJson, readBounded, utf } from './codec.ts'
-import { canon, decode, encode, type Identity, type Wire } from './events.ts'
-import { Network, wireOf } from './network.ts'
+import { matches, literal, id, signature } from './fields.js'
+import { maxBundleBytes, maxBatch, parseJson, readBounded, utf } from './codec.js'
+import { canon, decode, encode } from './events.js'
+import { Network, wireOf } from './network.js'
 
-const key = z.string().regex(/^[\w-]{43}$/)
-const header = z.strictObject({
-  format: z.literal('llap/1'),
-  sender: key,
-  tip: key,
-  records: z.int().positive().max(maxBatch),
-})
-const shape = header.extend({
-  signature: z.string().length(86),
-  events: z.array(z.unknown()).max(maxBatch),
-})
-type Header = z.infer<typeof header>
-export type Bundle = Header & { events: Wire[]; signature: string }
-const message = (h: Header) => utf('llap.transfer.v1\n' + canon(h))
+const header = {
+  format: literal('llap/1'),
+  sender: id,
+  tip: id,
+  records: (v) => Number.isSafeInteger(v) && v > 0 && v <= maxBatch,
+}
+const shape = { ...header, signature, events: (v) => Array.isArray(v) && v.length <= maxBatch }
+const message = (h) => utf('llap.transfer.v1\n' + canon(h))
 
 // This is a transport receipt. It grants no link, login or device authority.
-export async function pack(net: Network, me: Identity): Promise<Bundle> {
+export async function pack(net, me) {
   if (!net.people.has(me.id) || !net.tip) throw Error('Create your own profile before sharing.')
-  const h = header.parse({
+  const h = {
     format: 'llap/1',
     sender: me.id,
     tip: net.tip,
     records: net.events.size,
-  })
+  }
+  if (!matches(h, header)) throw Error('Check the transfer size and profile.')
   const events = Array.from(net.events.values(), wireOf)
   const key = await crypto.subtle.importKey('pkcs8', decode(me.signKey), 'Ed25519', false, ['sign'])
   const signature = encode(new Uint8Array(await crypto.subtle.sign('Ed25519', key, message(h))))
@@ -36,10 +31,10 @@ export async function pack(net: Network, me: Identity): Promise<Bundle> {
   return data
 }
 
-export async function unpack(raw: string | Uint8Array) {
-  const parsed = shape.safeParse(parseJson(raw, maxBundleBytes))
-  if (!parsed.success) throw Error('Choose a signed LLAP transfer file.')
-  const { events, signature, ...h } = parsed.data
+export async function unpack(raw) {
+  const parsed = parseJson(raw, maxBundleBytes)
+  if (!matches(parsed, shape)) throw Error('Choose a signed LLAP transfer file.')
+  const { events, signature, ...h } = parsed
   if (events.length !== h.records) throw Error('Incomplete network transfer.')
   const key = await crypto.subtle.importKey('raw', decode(h.sender), 'Ed25519', false, ['verify'])
   if (!(await crypto.subtle.verify('Ed25519', key, decode(signature), message(h))))
@@ -53,9 +48,9 @@ export async function unpack(raw: string | Uint8Array) {
 
 // Build a preview so a caller can commit to durable local storage before
 // replacing the active view. Input undergoes fresh signature verification.
-export async function merge(local: Network, other: Network) {
+export async function merge(local, other) {
   const next = local.copy()
-  const records: Wire[] = []
+  const records = []
   for (const e of other.events.values()) {
     if (next.events.has(e.id)) continue
     const wire = wireOf(e)
@@ -65,12 +60,12 @@ export async function merge(local: Network, other: Network) {
   return { next, records }
 }
 export const transferPrefix = 'llap:transfer:1:'
-export async function transferText(bundle: Bundle) {
+export async function transferText(bundle) {
   const input = utf(JSON.stringify(bundle))
   const stream = new Blob([input]).stream().pipeThrough(new CompressionStream('gzip'))
   return transferPrefix + encode(await readBounded(stream, maxBundleBytes))
 }
-export async function readTransferText(value: string) {
+export async function readTransferText(value) {
   if (!value.startsWith(transferPrefix) || value.length > maxBundleBytes * 1.4)
     throw Error('Not a network transfer.')
   const stream = new Blob([decode(value.slice(transferPrefix.length))])

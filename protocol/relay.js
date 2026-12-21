@@ -1,0 +1,253 @@
+import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { Network, wireOf, sync, HistoryConflict } from './network.js'
+import { parseJson, maxWireBytes } from './codec.js'
+
+export async function relay(file) {
+  const db = new DatabaseSync(file)
+  db.exec(
+    'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
+  )
+  const net = new Network()
+  try {
+    for (const row of db.prepare('SELECT n,id,wire FROM log ORDER BY n').iterate()) {
+      if (row.n !== net.events.size + 1) throw Error('Missing history position.')
+      const e = await net.replay(parseJson(String(row.wire)))
+      if (e.id !== row.id || row.n !== net.events.size)
+        throw Error('Stored event ID or position mismatch.')
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  const add = db.prepare('INSERT INTO log(n,id,wire) VALUES(?,?,?)')
+  const page = db.prepare('SELECT wire FROM log WHERE n>? ORDER BY n LIMIT 100')
+  const listeners = new Set()
+  const buckets = new Map()
+  let submitted = 0,
+    rejected = 0,
+    inFlight = 0
+  const startedAt = Date.now()
+  function stats() {
+    return {
+      startedAt,
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+      events: net.events.size,
+      subscribers: listeners.size,
+      submitted,
+      rejected,
+      inFlight,
+      residentBytes: process.memoryUsage.rss(),
+    }
+  }
+  function notice() {
+    for (const client of listeners)
+      if (!client.write('data: ' + net.events.size + '\n\n')) client.end()
+  }
+  function stream(res) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
+    res.write('data: ' + net.events.size + '\n\n')
+    listeners.add(res)
+    const heartbeat = setInterval(() => {
+      if (!res.write(': keepalive\n\n')) res.end()
+    }, 25000)
+    res.once('close', () => {
+      clearInterval(heartbeat)
+      listeners.delete(res)
+    })
+  }
+  function allowed(key) {
+    const now = Date.now()
+    if (buckets.size >= 4096) {
+      for (const [k, b] of buckets) if (b.until <= now) buckets.delete(k)
+      if (!buckets.has(key) && buckets.size >= 4096) return false
+    }
+    let bucket = buckets.get(key)
+    if (!bucket || bucket.until <= now) {
+      bucket = { until: now + 60000, count: 0 }
+      buckets.set(key, bucket)
+    }
+    return ++bucket.count <= 90
+  }
+  function browse(params, send) {
+    const raw = params.get('after') ?? '0'
+    const after = Number(raw)
+    if (
+      params.getAll('after').length > 1 ||
+      !/^(0|[1-9]\d*)$/.test(raw) ||
+      !Number.isSafeInteger(after) ||
+      after > net.events.size
+    )
+      return send(400, { error: 'Invalid position.' })
+    const events = []
+    let size = 0
+    for (const row of page.iterate(after)) {
+      const data = String(row.wire)
+      size += Buffer.byteLength(data)
+      if (size > 1_500_000) break
+      events.push(JSON.parse(data))
+    }
+    const next = after + events.length
+    return send(200, {
+      events,
+      next,
+      more: next < net.events.size,
+      previous: net.checkpoints[after - 1] ?? null,
+      tip: net.checkpoints[next - 1] ?? null,
+    })
+  }
+
+  async function handle(req, res) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'content-type')
+    res.setHeader('Cache-Control', 'no-store')
+    const send = (status, data) => {
+      if (status >= 400) rejected++
+      if (!req.complete) req.resume()
+      if (!res.destroyed) res.writeHead(status).end(JSON.stringify(data))
+    }
+    try {
+      const url = new URL(req.url, 'http://localhost')
+      const route = req.method + ' ' + url.pathname
+      if (route === 'OPTIONS /v1/events') return send(204)
+      if (route === 'GET /v1/events') return browse(url.searchParams, send)
+      if (route === 'GET /v1/updates') {
+        if (listeners.size >= 256)
+          return send(503, { error: 'This relay is busy. Try again later.' })
+        return stream(res)
+      }
+      if (route !== 'POST /v1/events') return send(404, { error: 'Unknown relay operation.' })
+      if (!allowed(req.socket.remoteAddress))
+        return send(429, { error: 'Take a moment and try again in a minute.' })
+      if (
+        !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '') ||
+        (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')
+      )
+        return send(415, { error: 'Expected uncompressed JSON.' })
+      if (inFlight >= 16) return send(503, { error: 'This relay is busy. Try again later.' })
+      const tooLarge = () => send(413, { error: 'Record too large.' })
+      if (Number(req.headers['content-length']) > maxWireBytes) return tooLarge()
+      inFlight++
+      try {
+        const chunks = []
+        let size = 0
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          size += chunk.length
+          if (size > maxWireBytes) return tooLarge()
+          chunks.push(chunk)
+        }
+        const body = parseJson(Buffer.concat(chunks, size))
+        const id = await append(body, true)
+        submitted++
+        return send(200, { id })
+      } finally {
+        inFlight--
+      }
+    } catch (err) {
+      if (res.headersSent) return res.end()
+      const status = err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
+      return send(status, {
+        error:
+          err instanceof SyntaxError
+            ? 'Invalid JSON.'
+            : err?.constructor === Error || status !== 400
+              ? err.message
+              : 'Invalid event.',
+      })
+    }
+  }
+  const app = createServer({ requestTimeout: 30000, headersTimeout: 12000 }, handle)
+  app.maxConnections = 320
+  class StorageError extends Error {}
+  async function append(input, fresh) {
+    let inserted = false
+    const event = await net.ingest(input, fresh, (e) => {
+      try {
+        // The row number is part of the write condition. A second process
+        // using a stale in-memory graph cannot append over an unseen update.
+        const result = add.run(net.events.size + 1, e.id, JSON.stringify(wireOf(e)))
+        if (result.changes !== 1) throw Error('No record stored.')
+        inserted = true
+      } catch {
+        throw new StorageError('Your change could not be saved. Retry after checking the relay.')
+      }
+    })
+    if (inserted) notice()
+    return event.id
+  }
+  // Configured peers only. Never follow arbitrary URLs supplied by an event.
+  const peers = new Map()
+  async function pull(base) {
+    const peer = peers.get(base) ?? { cursor: 0, view: new Network() }
+    const batch = []
+    const source = peer.view.copy()
+    const cursor = await sync(source, base, peer.cursor, (w) => batch.push(w))
+    const original = net.tip
+    const staged = net.copy()
+    const records = []
+    for (const w of batch) {
+      const prior = staged.events.size
+      const e = await staged.replay(w)
+      if (staged.events.size > prior) records.push(e)
+    }
+    if (records.length) {
+      if (original !== net.tip)
+        throw new HistoryConflict('Local log advanced while syncing. Retry the transfer.')
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        let position = net.events.size
+        for (const e of records) {
+          if (add.run(++position, e.id, JSON.stringify(wireOf(e))).changes !== 1)
+            throw new Error('Could not save a peer record.')
+        }
+        db.exec('COMMIT')
+      } catch (error) {
+        if (db.isTransaction) db.exec('ROLLBACK')
+        throw error
+      }
+      net.replace(staged)
+      notice()
+    }
+    peers.set(base, { cursor, view: source })
+  }
+  return {
+    app,
+    handle,
+    stats,
+    net,
+    pull,
+    close: () => {
+      for (const res of listeners) res.end()
+      db.close()
+    },
+  }
+}
+
+if (import.meta.main) {
+  mkdirSync('data', { recursive: true })
+
+  const instance = await relay(process.env.DB ?? resolve('data/relay.sqlite'))
+  const port = Number(process.env.PORT ?? 3020),
+    host = process.env.HOST ?? '127.0.0.1'
+  instance.app.listen(port, host, () =>
+    console.log('🖖 relay listening at http://' + host + ':' + port),
+  )
+  const peers = process.env.PEERS?.split(',').filter(Boolean) ?? []
+  async function repeat() {
+    for (const base of peers)
+      try {
+        await instance.pull(base)
+      } catch (err) {
+        console.error('Peer sync paused for source', peers.indexOf(base) + 1)
+      }
+    setTimeout(repeat, 15000).unref()
+  }
+  if (peers.length) void repeat()
+}

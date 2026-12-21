@@ -5,10 +5,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { identity, sign, utf, verify } from '../protocol/events.ts'
-import { Network, sync } from '../protocol/network.ts'
-import { relay } from '../protocol/relay.ts'
-import { parseJson, readBounded } from '../protocol/codec.ts'
+import { identity, sign, utf, verify } from '../protocol/events.js'
+import { Network, sync } from '../protocol/network.js'
+import { relay } from '../protocol/relay.js'
+import { parseJson, readBounded } from '../protocol/codec.js'
 
 const profile = async () => {
   const key = await identity()
@@ -29,8 +29,8 @@ test('only a successful durable write can advance a relay or its public cursor',
     server.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1/events'
-  const post = (body: string) =>
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1/events'
+  const post = (body) =>
     fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
   const { key, wire } = await profile()
   const data = JSON.stringify(wire)
@@ -80,11 +80,11 @@ test('sync never exposes a partial page or extends a replaced log', async (t) =>
     reader = new Network()
   await publisher.ingest(wire)
   const second = await publisher.make(key, { type: 'post', text: 'A', topic: '', place: '' })
-  const accepted: string[] = []
+  const accepted = []
   const page1 = { previous: null, events: [wire], next: 1, more: true, tip: publisher.tip }
   await publisher.ingest(second)
   const page2 = { previous: page1.tip, events: [second], next: 2, more: false, tip: publisher.tip }
-  let pages: unknown[] = []
+  let pages = []
   t.mock.method(globalThis, 'fetch', async () => Response.json(pages.shift()))
   for (const wrong of [
     { ...page2, tip: 'changed' },
@@ -107,7 +107,7 @@ test('sync never exposes a partial page or extends a replaced log', async (t) =>
 test('only personal accounts can be created and signed names allow no control characters', async () => {
   const { key, wire } = await profile()
   assert.equal((await verify(wire)).body.type, 'profile')
-  await assert.rejects(sign(key, null, { ...wire.body, kind: 'organization' } as never))
+  await assert.rejects(sign(key, null, { ...wire.body, kind: 'organization' }))
   await assert.rejects(
     sign(key, null, { type: 'profile', name: 'A\u202eB', box: key.box, bio: '' }),
   )

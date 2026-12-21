@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises'
-import { Network, sync } from '../dist/protocol/network.js'
-import { challenge } from '../dist/protocol/membership.js'
+import { Network, sync } from '../protocol/network.js'
+import { challenge } from '../protocol/membership.js'
 const [url, root, origin] = process.argv.slice(2)
 if (!url || !root || !origin)
   throw Error('Pass the relay URL, the root public key and your HTTPS origin.')

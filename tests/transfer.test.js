@@ -1,27 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { identity, encrypt, type Identity } from '../protocol/events.ts'
-import { Network, wireOf } from '../protocol/network.ts'
-import { pack, unpack, readTransferText, transferText, merge } from '../protocol/transfer.ts'
+import { identity, encrypt } from '../protocol/events.js'
+import { Network, wireOf } from '../protocol/network.js'
+import { pack, unpack, readTransferText, transferText, merge } from '../protocol/transfer.js'
 
-async function newUser(name: string, net = new Network()) {
+async function newUser(name, net = new Network()) {
   const user = await identity()
   await net.ingest(await net.make(user, { type: 'profile', name, box: user.box, bio: '' }))
   return { net, user }
 }
-async function meet(net: Network, a: Identity, b: Identity, time = Date.now()) {
+async function meet(net, a, b, time = Date.now()) {
   return net.ingest(
     await net.make(a, { type: 'meet', to: b.id, epoch: net.epoch(a.id, b.id) }, time),
   )
 }
-async function visit(net: Network, guest: Network) {
+async function visit(net, guest) {
   const { next } = await merge(net, guest)
   net.replace(next)
 }
 test('two offline browsers exchange signed packets and complete reciprocal links', async () => {
   const { net: a, user: alice } = await newUser('Alice'),
     { net: b, user: bob } = await newUser('Bob')
-  async function scan(into: Network, other: Network, sender: Identity) {
+  async function scan(into, other, sender) {
     const data = await pack(other, sender)
     const code = await transferText(data)
     assert.ok(code.length < 2000)

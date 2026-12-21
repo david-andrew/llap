@@ -1,18 +1,15 @@
-import type { Network } from './network.ts'
-import type { Body } from './events.ts'
-
 /** Applications register their own parser. Incoming data never supplies code. */
-export function extension<T>(namespace: string, parse: (input: unknown) => T) {
+export function extension(namespace, parse) {
   if (!/^[a-z][a-z0-9.-]{1,79}$/.test(namespace)) throw Error('Invalid extension namespace.')
   return {
-    event(payload: T): Body {
+    event(payload) {
       const data = JSON.stringify(parse(payload))
       if (!data || data.length > 4096) throw Error('Extension data is too large.')
       return { type: 'app', namespace, data }
     },
-    read(net: Network, viewer: string) {
+    read(net, viewer) {
       const paths = net.paths(viewer)
-      const result: { author: string; id: string; time: number; value: T }[] = []
+      const result = []
       for (const { body, author, id, time } of net.activeEvents()) {
         if (!paths.has(author) || body.type !== 'app' || body.namespace !== namespace) continue
         try {

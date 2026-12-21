@@ -3,15 +3,15 @@ export const maxWireBytes = 500 * 1024
 export const maxPageBytes = 1_600_000
 export const maxBundleBytes = 24 * 1024 * 1024
 export const maxBatch = 25_000
-export const utf = (s: string) => new TextEncoder().encode(s)
+export const utf = (s) => new TextEncoder().encode(s)
 
-export function parseJson(raw: string | Uint8Array, limit = maxWireBytes): unknown {
+export function parseJson(raw, limit = maxWireBytes) {
   if (raw.length > limit) throw Error('Record is too large.')
   const text = typeof raw === 'string' ? raw : new TextDecoder('utf-8', { fatal: true }).decode(raw)
   if (typeof raw === 'string' && utf(text).length > limit) throw Error('Record is too large.')
   // JSON.parse decides syntax. Walk string boundaries first so escaped spellings
   // of the same key cannot be silently folded into a single field.
-  const frames: (Set<string> | null)[] = []
+  const frames = []
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
     if (char === '{' || char === '[') {
@@ -26,7 +26,7 @@ export function parseJson(raw: string | Uint8Array, limit = maxWireBytes): unkno
         let next = i + 1
         while (next < text.length && /\s/.test(text[next])) next++
         if (text[next] === ':') {
-          const name = JSON.parse(text.slice(start, i + 1)) as string
+          const name = JSON.parse(text.slice(start, i + 1))
           if (keys.has(name)) throw Error('Duplicate field in signed data.')
           if (keys.size >= 64) throw Error('Too many fields in one record.')
           keys.add(name)
@@ -38,9 +38,9 @@ export function parseJson(raw: string | Uint8Array, limit = maxWireBytes): unkno
 }
 
 // Content-Length alone is insufficient for streamed or compressed input.
-export async function readBounded(stream: ReadableStream<Uint8Array>, limit: number) {
+export async function readBounded(stream, limit) {
   const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
+  const chunks = []
   let size = 0
   try {
     for (;;) {
@@ -65,7 +65,7 @@ export async function readBounded(stream: ReadableStream<Uint8Array>, limit: num
   return result
 }
 
-export async function readResponse(response: Response, limit = maxPageBytes) {
+export async function readResponse(response, limit = maxPageBytes) {
   if (!response.ok || !response.body)
     throw Error('Couldn’t read this relay. Check the address and try again.')
   if (Number(response.headers.get('content-length')) > limit) throw Error('Relay page too large.')

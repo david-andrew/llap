@@ -10,31 +10,31 @@ Two signatures establish that the keys made those statements. People can lie, au
 
 ## Run your own relay
 
-Use Node 24.12+ with npm. Run these commands in this checkout.
+The protocol is plain JavaScript. There is no dependency install, code generation or build. Use Node 24.12 or later for the optional SQLite relay, command-line examples and tests. A browser client only needs to serve the files in `protocol/` over HTTPS and can omit `relay.js`.
 
 ```sh
-npm ci
-npm run build
-npm test
-npm start
+node --test --test-concurrency=1 tests/*.test.js
+node protocol/relay.js
 ```
 
 The server listens on http://127.0.0.1:3020. SQLite stores signed events in `data/relay.sqlite`. Use a separate database for each process. Change `HOST`, `PORT` or `DB` as needed. Use a trusted HTTPS reverse proxy for other devices. Leave response buffering off for the event stream.
 
+The optional relay’s `stats()` method returns local counters for memory, accepted and rejected requests, log size, open event streams and active submissions. It never returns people, messages or client addresses. The HTTP service does not publish these counters. The submission limit uses the socket address. Put a per-client rate limit on a reverse proxy and remember that upstream connections from one proxy share a budget.
+
 The relay is independent of 302.social. Try a second copy in another terminal.
 
 ```sh
-PORT=3021 DB=data/second.sqlite PEERS=http://127.0.0.1:3020 npm start
+PORT=3021 DB=data/second.sqlite PEERS=http://127.0.0.1:3020 node protocol/relay.js
 ```
 
 Every 15 seconds the second relay pulls signed history from the first. Set a comma-separated list of base URLs to pull from multiple peers. Configure both directions for two-way sharing. Only configure operators you trust with bandwidth, hosting and availability. Start with one writable source. A fork freezes that signing identity. There is no automatic peer discovery, global consensus or guaranteed global revocation.
 
 ## Read a network from another app
 
-After building, install this local package with `npm install ../llap` in a sibling project. Use ESM. In 302.social, Settings → Copy public profile key gives you a starting key.
+Copy the version of the browser modules you reviewed into your own site. Import them from a module script. The checks use the built-in Web Crypto API. There are no external imports in the browser code. In 302.social, Settings → Copy public profile key gives you a starting key.
 
 ```js
-import { Network, sync } from 'llap/network'
+import { Network, sync } from './protocol/network.js'
 
 const net = new Network()
 let cursor = await sync(net, 'http://127.0.0.1:3020')
@@ -48,20 +48,20 @@ cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 
 ## Verify account control
 
-A profile ID is public. Someone typing it into a login form proves nothing. Use a one-time challenge and check a fresh local graph. The [working example](examples/check.ts) takes the relay URL, your own trusted root key and the requesting app's HTTPS origin.
+A profile ID is public. Someone typing it into a login form proves nothing. Use a one-time challenge and check a fresh local graph. The [working example](examples/check.js) takes the relay URL, your own trusted root key and the requesting app's HTTPS origin.
 
 ```sh
-node examples/check.ts http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://example.org
+node examples/check.js http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://example.org
 ```
 
 Paste the request into 302.social under Settings → Verify for another app. Paste the response back into the original terminal. Only use requests you initiated. A malicious party can claim any origin in a pasted request. This is a demonstration of account control and graph lookup and is unsuitable as a phishing-resistant sign-in flow.
 
 ## Extend it
 
-`llap/extensions` supplies a small, typed interface. Register a parser locally and publish a signed event. Applications choose which namespaces they read. The poll extension in 302.social uses this same interface.
+`./protocol/extensions.js` supplies a small interface. Register a parser locally and publish a signed event. Applications choose which namespaces they read. The poll extension in 302.social uses this same interface.
 
 ```js
-import { extension } from 'llap/extensions'
+import { extension } from './protocol/extensions.js'
 const notices = extension('org.example.notice.v1', value => {
   if (typeof value !== 'string' || value.length > 140) throw Error('Invalid notice')
   return value
@@ -77,7 +77,7 @@ cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 console.log(notices.read(net, myLocalIdentity.id))
 ```
 
-Use `identity()` from `llap/events` for a new app-owned identity. Protect the private fields locally. Publish a profile with `net.make(identity, {type:'profile', name, bio:'', box:identity.box})` before other events. Never request a 302.social backup or a private key from another app.
+Use `identity()` from `./protocol/events.js` for a new app-owned identity. Protect the private fields locally. Publish a profile with `net.make(identity, {type:'profile', name, bio:'', box:identity.box})` before other events. Never request a 302.social backup or a private key from another app.
 
 
 ## Work without a server
@@ -85,7 +85,7 @@ Use `identity()` from `llap/events` for a new app-owned identity. Protect the pr
 The browser-compatible modules use Web Crypto and native compression. A device can store signed wire events in IndexedDB and exchange an update by file, QR, or a WebRTC data channel. The same bundle works over a messaging or email attachment. Never send a backup to a contact.
 
 ```js
-import { pack, unpack, merge } from 'llap/transfer'
+import { pack, unpack, merge } from './protocol/transfer.js'
 
 const outgoing = JSON.stringify(await pack(net, myLocalIdentity))
 const { net: remote, sender } = await unpack(incomingFileBytes)
@@ -94,4 +94,4 @@ const { next, records } = await merge(net, remote)
 net.replace(next)
 ```
 
-Imports carry the public history, not signing authority. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
+Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.

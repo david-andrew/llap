@@ -1,39 +1,27 @@
-import { z } from 'zod'
-import { canon, decode, encode, utf, type Identity } from './events.ts'
-import type { Network } from './network.ts'
+import { matches, id, signature, instant, string, literal } from './fields.js'
+import { canon, decode, encode, utf } from './events.js'
 
-const schema = z.strictObject({
-  v: z.literal(1),
-  origin: z
-    .url()
-    .max(240)
-    .refine((s) => {
-      try {
-        const u = new URL(s)
-        return u.origin === s && u.protocol === 'https:'
-      } catch {
-        return false
-      }
-    }),
-  nonce: z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
-  until: z.int(),
-})
-type Request = z.infer<typeof schema>
-const proof = z.strictObject({
-  request: schema,
-  id: z.string().length(43),
-  sig: z.string().length(86),
-})
-const message = (request: Request, id: string) =>
-  utf('llap.membership.v1\n' + canon({ request, id }))
-export function readRequest(value: unknown) {
-  const c = schema.safeParse(value)
-  if (!c.success) throw Error('Paste the complete verification request from the other app.')
-  if (c.data.until <= Date.now() || c.data.until > Date.now() + 6 * 60_000)
-    throw Error('This request is out of date. Ask for a new one.')
-  return c.data
+function validOrigin(value) {
+  if (!string(240)(value)) return false
+  try {
+    const url = new URL(value)
+    return url.origin === value && url.protocol === 'https:'
+  } catch {
+    return false
+  }
 }
-export async function answerRequest(me: Identity, value: unknown) {
+const schema = { v: literal(1), origin: validOrigin, nonce: id, until: instant }
+const proof = { request: (v) => matches(v, schema), id, sig: signature }
+const message = (request, id) => utf('llap.membership.v1\n' + canon({ request, id }))
+export function readRequest(value) {
+  const data = structuredClone(value)
+  if (!matches(data, schema))
+    throw Error('Paste the complete verification request from the other app.')
+  if (data.until <= Date.now() || data.until > Date.now() + 6 * 60_000)
+    throw Error('This request is out of date. Ask for a new one.')
+  return data
+}
+export async function answerRequest(me, value) {
   const request = readRequest(value)
   const key = await crypto.subtle.importKey('pkcs8', decode(me.signKey), 'Ed25519', false, ['sign'])
   const sig = await crypto.subtle.sign('Ed25519', key, message(request, me.id))
@@ -42,7 +30,7 @@ export async function answerRequest(me: Identity, value: unknown) {
 
 // Retain the returned verifier in the requesting session. Never reconstruct
 // expected request data from a proof supplied by the claimant.
-export function challenge(origin: string) {
+export function challenge(origin) {
   const request = Object.freeze(
     readRequest({
       v: 1,
@@ -54,8 +42,10 @@ export function challenge(origin: string) {
   let consumed = false
   return {
     request,
-    async check(input: unknown, net: Network, root: string) {
-      const { request: given, id, sig } = proof.parse(input)
+    async check(input, net, root) {
+      const copy = structuredClone(input)
+      if (!matches(copy, proof)) throw Error('Invalid verification response.')
+      const { request: given, id, sig } = copy
       if (canon(given) !== canon(request))
         throw Error('This answer belongs to a different request.')
       const pub = await crypto.subtle.importKey('raw', decode(id), 'Ed25519', false, ['verify'])
