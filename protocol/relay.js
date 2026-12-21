@@ -8,6 +8,8 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Network, sync, HistoryConflict } from './network.js'
 import { parseJson, maxWireBytes } from './codec.js'
+import { id, matches } from './fields.js'
+import { unpack } from './transfer.js'
 import { sourceAddress, sourceStore } from './sources.js'
 import {
   HistoryLimit,
@@ -259,6 +261,31 @@ export async function relay(file, options) {
     }
     if (original !== net.tip)
       throw new HistoryConflict('Local log advanced while syncing. Retry the transfer.')
+    commitBatch(staged, records, () => {
+      // Remember duplicates too. A different repeater may have supplied
+      // them first, but they still occupy a position in this source.
+      sources.advance(peer, source, ids)
+    })
+    remember(base, { key: peer.key, view: source })
+  }
+  // An operator may initialize a new offline log from a complete signed
+  // transfer. No HTTP endpoint accepts this operation or chooses the pin.
+  async function initialize(raw, settings) {
+    if (!matches(settings, { root: id, tip: id }))
+      throw Error('Supply the exact profile and checkpoint for this new relay.')
+    const { root, tip } = settings
+    function ready() {
+      if (app.listening || net.events.size || flight.size)
+        throw Error('Initialize an empty relay before serving or pulling updates.')
+    }
+    ready()
+    const { net: staged, sender } = await unpack(raw)
+    if (sender !== root || staged.tip !== tip)
+      throw Error('The profile or checkpoint does not match the file selected for publication.')
+    ready()
+    commitBatch(staged, [...staged.events.values()])
+  }
+  function commitBatch(staged, records, checkpoint) {
     const change = budget.prepare(net.events.size, records)
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -267,9 +294,7 @@ export async function relay(file, options) {
         if (add.run(++position, e.id, change.rows[i]).changes !== 1)
           throw new Error('Could not save a peer record.')
       }
-      // Remember duplicates too. A different repeater may have supplied
-      // them first, but they still occupy a position in this source.
-      sources.advance(peer, source, ids)
+      checkpoint?.()
       db.exec('COMMIT')
       change.commit()
     } catch (error) {
@@ -281,7 +306,6 @@ export async function relay(file, options) {
       imported += records.length
       notice()
     }
-    remember(base, { key: peer.key, view: source })
   }
   function remember(base, peer) {
     peers.delete(base)
@@ -294,6 +318,7 @@ export async function relay(file, options) {
     stats,
     net,
     pull,
+    initialize,
     close: () => {
       for (const res of listeners) res.end()
       db.close()

@@ -39,6 +39,22 @@ The server listens on http://127.0.0.1:3020. SQLite stores signed events in `dat
 
 The optional relay’s `stats()` method returns local counters for memory, accepted and rejected requests, log size, open event streams and active submissions. It never returns people, messages or client addresses. The HTTP service does not publish these counters. The submission limit uses the socket address. Put a per-client rate limit on a reverse proxy and remember that upstream connections from one proxy share a budget.
 
+### Start a new relay from a browser network
+
+**Serving the database makes the entire signed history available to anyone who can reach the relay.** This includes old links, removals, reports, blocks, posts and encrypted mail addresses. Keep the database and input file outside the web root. Review what you are about to share with the people involved. Never use a backup as an update.
+
+In 302.social, choose **Settings → Shared relay → Prepare a new relay** on the browser with the history you want. Save the signed update and copy the setup command. Run it from this checkout. Substitute an unused database name in a private directory and use the exact settings from the export.
+
+```sh
+node examples/init-relay.js --public-history 302-update.llap new.sqlite '{"root":"YOUR_PROFILE_KEY","tip":"YOUR_CHECKPOINT"}'
+# After reviewing the outcome, start the local relay separately.
+DB=new.sqlite node protocol/relay.js
+```
+
+The [initializer](examples/init-relay.js) works offline. It checks the originator and exact checkpoint, verifies the signed history, applies the configured capacity limits, commits one transaction and reopens the database to replay it. It needs a directory with hard link support. A database, journal or SQLite side file at the requested name stops setup. A file prepared for a limited-time account check uses different settings and cannot authorize this operation.
+
+No server address is embedded in an update. When the service is ready over HTTPS, choose **Settings → Shared relay** and check its address from the browser before switching. Keep the browser’s original history intact. Wait to publish changes until after the switch. The service must have the same ordered history or a verified continuation of it. A different ordering needs a separate reconciliation step.
+
 ### Know when the relay needs more room
 
 The reference relay starts with a small pilot budget. You can enable periodic aggregate reports on standard output while it runs.

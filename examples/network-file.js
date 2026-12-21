@@ -10,23 +10,24 @@ import { networkFile } from '../protocol/network-file.js'
 export function fileReader(path, pin) {
   if (typeof path !== 'string' || !path)
     throw Error('Set the path to a signed public network file.')
-  return networkFile(pin, async () => {
-    const handle = await open(path, 'r')
-    try {
-      const info = await handle.stat()
-      if (!info.isFile() || !info.size || info.size > maxBundleBytes)
-        throw Error('Choose a signed update file up to 24 MiB.')
-      const bytes = new Uint8Array(info.size + 1)
-      let length = 0
-      while (length < bytes.length) {
-        const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length)
-        if (!bytesRead) break
-        length += bytesRead
-      }
-      if (length !== info.size) throw Error('The network file changed while reading it.')
-      return bytes.subarray(0, length)
-    } finally {
-      await handle.close()
+  return networkFile(pin, () => readNetworkFile(path))
+}
+export async function readNetworkFile(path) {
+  const handle = await open(path, 'r')
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || !info.size || info.size > maxBundleBytes)
+      throw Error('Choose a signed update file up to 24 MiB.')
+    const bytes = new Uint8Array(info.size + 1)
+    let length = 0
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length)
+      if (!bytesRead) break
+      length += bytesRead
     }
-  })
+    if (length !== info.size) throw Error('The network file changed while reading it.')
+    return bytes.subarray(0, length)
+  } finally {
+    await handle.close()
+  }
 }

@@ -144,6 +144,14 @@ Sign UTF-8 of `llap.private.v1`, LF and the canonical header with box added, exc
 * Remember each upstream’s exact cursor, checkpoint and ordered record IDs, including records already received from another source. Store peer progress and newly accepted records in one transaction. On restart reconstruct the upstream view from those signed records and check the cursor and checkpoint before fetching more. Never substitute the local replica’s order for a peer’s. If a position is missing or a prefix changes, leave both histories intact and pause that source for review. A new address starts without a known prefix.
 * Signed bytes may be carried by other transports, but a receiver still needs history and current policy checks. This implementation ships HTTP and server-sent events. An SMS address is neither a credential nor evidence of a path.
 
+### Moving a network to a relay
+
+An operator can start a new, empty, offline relay from a signed public transfer. Use locally selected settings `{root,tip}`. The root must equal the transfer’s profile sender. Verify and replay the whole transfer, check the exact ordered log checkpoint and enforce local capacity limits. Commit the ordered records together or leave the destination empty. Other relay cursors start at zero. The reference implementation exposes no HTTP operation for initializing history.
+
+Only choose a service that is allowed to learn and serve all these records. Changing addresses never grants the new operator authority to rewrite a prefix. A browser moving an existing log to a selected service first checks that its ordered prefix is present, including the checkpoint at its local record count. Verify new records and any changes to the device’s own authority before storing the new address. Never silently publish a local log to fill a gap. Treat a missing or different prefix as a failed move. A server may still withhold later records.
+
+Before resuming a disconnected copy, check the latest signed actions in its own stream and make sure no other writer holds that key. Review pending submissions, old links and device revocations. A service change cannot recall earlier copies, change other devices’ addresses or establish a global order.
+
 ## Optional live transport
 
 Implementations can exchange history and establish calls without a shared event relay. Use an authenticated, ordered WebRTC data channel. The signaling service routes connection setup only. It can delay, deny, correlate or record requests. It sees network addresses and room traffic. An observer with a copy of the graph can calculate room codes. A peer can learn your network address. Ask before enabling this transport. Keep media capture off until a separate, explicit call action.
