@@ -8,9 +8,9 @@ import { wireOf } from './network.js'
 export function fetchPage(base, cursor) {
   return readPage(base, cursor, { remaining: maxPageBytes })
 }
-async function readPage(base, cursor, budget) {
+async function readPage(base, cursor, budget, request = fetch) {
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw Error('Invalid starting position.')
-  const response = await fetch(base.replace(/\/$/, '') + '/v1/events?after=' + cursor, {
+  const response = await request(base.replace(/\/$/, '') + '/v1/events?after=' + cursor, {
     cache: 'no-store',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
@@ -42,7 +42,7 @@ export async function sync(
   base = '',
   cursor = 0,
   onEvent,
-  { maxBytes = maxBundleBytes } = {},
+  { maxBytes = maxBundleBytes, request } = {},
 ) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
     throw Error('Choose a positive byte limit for one refresh.')
@@ -55,7 +55,7 @@ export async function sync(
     if (!budget.remaining) throw new TransferLimit('This relay update exceeds the refresh limit.')
     let page
     try {
-      page = await readPage(base, cursor, budget)
+      page = await readPage(base, cursor, budget, request)
     } catch (error) {
       if (error instanceof TransferLimit && budget.remaining < maxPageBytes)
         throw new TransferLimit('This relay update exceeds the refresh limit.')

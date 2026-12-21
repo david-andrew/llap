@@ -11,6 +11,7 @@ import { parseJson, maxWireBytes } from './codec.js'
 import { id, matches } from './fields.js'
 import { unpack } from './transfer.js'
 import { sourceAddress, sourceStore } from './sources.js'
+import { accessStore } from './access-store.js'
 import {
   HistoryLimit,
   historyBudget,
@@ -27,8 +28,9 @@ export async function relay(file, options) {
     'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
   )
   const net = new Network()
-  let sources
+  let sources, access
   try {
+    access = accessStore(db, net, options?.accessOrigin)
     sources = sourceStore(db, net)
     for (const row of db.prepare('SELECT n,id,wire FROM log ORDER BY n').iterate()) {
       if (row.n !== net.events.size + 1) throw Error('Missing history position.')
@@ -43,7 +45,7 @@ export async function relay(file, options) {
   }
   const add = db.prepare('INSERT INTO log(n,id,wire) VALUES(?,?,?)')
   const page = db.prepare('SELECT wire FROM log WHERE n>? ORDER BY n LIMIT 100')
-  const listeners = new Set()
+  const listeners = new Map()
   const buckets = new Map()
   let submitted = 0,
     rejected = 0,
@@ -76,16 +78,17 @@ export async function relay(file, options) {
     }
   }
   function notice() {
-    for (const client of listeners)
-      if (!client.write('data: ' + net.events.size + '\n\n')) client.end()
+    for (const [client, session] of listeners)
+      if ((access && !access.valid(session)) || !client.write('data: ' + net.events.size + '\n\n'))
+        client.end()
   }
-  function stream(res) {
+  function stream(res, session) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
     res.write('data: ' + net.events.size + '\n\n')
-    listeners.add(res)
+    listeners.set(res, session)
     peakSubscribers = Math.max(peakSubscribers, listeners.size)
     const heartbeat = setInterval(() => {
-      if (!res.write(': keepalive\n\n')) res.end()
+      if ((access && !access.valid(session)) || !res.write(': keepalive\n\n')) res.end()
     }, 25000)
     res.once('close', () => {
       clearInterval(heartbeat)
@@ -140,7 +143,10 @@ export async function relay(file, options) {
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'content-type')
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      access ? 'content-type, authorization' : 'content-type',
+    )
     res.setHeader('Cache-Control', 'no-store')
     const send = (status, data) => {
       if (status >= 400) rejected++
@@ -151,14 +157,35 @@ export async function relay(file, options) {
       const url = new URL(req.url, 'http://localhost')
       const route = req.method + ' ' + url.pathname
       if (route === 'OPTIONS /v1/events') return send(204)
+      const handshake =
+        access && (route === 'POST /v1/access/session' || route === 'POST /v1/access/challenge')
+      const invitation = access && route === 'POST /v1/invitations'
+      let session
+      if (access) {
+        if (
+          req.method === 'OPTIONS' &&
+          ['/v1/updates', '/v1/access/challenge', '/v1/access/session', '/v1/invitations'].includes(
+            url.pathname,
+          )
+        )
+          return send(204)
+        if (!handshake) {
+          session = access.authorize(req.headers.authorization)
+          if (!session) {
+            res.setHeader('WWW-Authenticate', 'Bearer')
+            return send(401, { error: 'Check your relay access.' })
+          }
+        }
+      }
       if (route === 'GET /v1/events') return browse(url.searchParams, send)
       if (route === 'GET /v1/updates') {
         if (listeners.size >= maxSubscribers)
           return send(503, { error: 'This relay is busy. Try again later.' })
-        return stream(res)
+        return stream(res, session)
       }
-      if (route !== 'POST /v1/events') return send(404, { error: 'Unknown relay operation.' })
-      if (!allowed(req.socket.remoteAddress))
+      if (route !== 'POST /v1/events' && !handshake && !invitation)
+        return send(404, { error: 'Unknown relay operation.' })
+      if (!allowed(session?.owner ?? req.socket.remoteAddress))
         return send(429, { error: 'Take a moment and try again in a minute.' })
       if (
         !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '') ||
@@ -168,7 +195,8 @@ export async function relay(file, options) {
       if (inFlight >= maxSubmissions)
         return send(503, { error: 'This relay is busy. Try again later.' })
       const tooLarge = () => send(413, { error: 'Record too large.' })
-      if (Number(req.headers['content-length']) > maxWireBytes) return tooLarge()
+      const limit = handshake || invitation ? 4096 : maxWireBytes
+      if (Number(req.headers['content-length']) > limit) return tooLarge()
       inFlight++
       peakInFlight = Math.max(peakInFlight, inFlight)
       try {
@@ -176,11 +204,25 @@ export async function relay(file, options) {
         let size = 0
         for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           size += chunk.length
-          if (size > maxWireBytes) return tooLarge()
+          if (size > limit) return tooLarge()
           chunks.push(chunk)
         }
-        const body = parseJson(Buffer.concat(chunks, size))
-        const id = await append(body, true)
+        const body = parseJson(Buffer.concat(chunks, size), limit)
+        if (handshake || invitation) {
+          try {
+            const data = invitation
+              ? access.invite(session, body)
+              : route === 'POST /v1/access/challenge'
+                ? access.challenge(body)
+                : await access.login(body)
+            return send(200, data)
+          } catch {
+            return send(403, { error: 'Check your relay access.' })
+          }
+        }
+        if (access && !access.permits(session, body))
+          return send(403, { error: 'Post from your own active device.' })
+        const id = await append(body, true, session)
         submitted++
         return send(200, { id })
       } finally {
@@ -204,9 +246,10 @@ export async function relay(file, options) {
   const app = createServer({ requestTimeout: 30000, headersTimeout: 12000 }, handle)
   app.maxConnections = 320
   class StorageError extends Error {}
-  async function append(input, fresh) {
+  async function append(input, fresh, session) {
     let inserted = false
     const event = await net.ingest(input, fresh, (e) => {
+      if (access && !access.permits(session, e)) throw Error('Relay access changed while saving.')
       const change = budget.prepare(net.events.size, [e])
       try {
         // The row number is part of the write condition. A second process
@@ -226,6 +269,7 @@ export async function relay(file, options) {
   const peers = new Map()
   const flight = new Map()
   async function pull(address) {
+    if (access) throw Error('Invitation-only relays do not repeat other services.')
     const base = sourceAddress(address)
     if (flight.has(base)) return flight.get(base)
     const job = readPeer(base)
@@ -316,11 +360,12 @@ export async function relay(file, options) {
     app,
     handle,
     stats,
+    access,
     net,
     pull,
     initialize,
     close: () => {
-      for (const res of listeners) res.end()
+      for (const res of listeners.keys()) res.end()
       db.close()
     },
   }
@@ -339,11 +384,13 @@ export function reportCapacity(instance, seconds, log = console.log) {
 
 if (import.meta.main) {
   mkdirSync('data', { recursive: true })
+  if (process.env.ACCESS_ORIGIN !== undefined && process.env.PEERS)
+    throw Error('Choose either ACCESS_ORIGIN or PEERS.')
 
-  const instance = await relay(
-    process.env.DB ?? resolve('data/relay.sqlite'),
-    relaySettings(process.env),
-  )
+  const instance = await relay(process.env.DB ?? resolve('data/relay.sqlite'), {
+    ...relaySettings(process.env),
+    accessOrigin: process.env.ACCESS_ORIGIN,
+  })
   reportCapacity(instance, process.env.REPORT_SECONDS)
   const port = Number(process.env.PORT ?? 3020),
     host = process.env.HOST ?? '127.0.0.1'

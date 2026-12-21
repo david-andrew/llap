@@ -39,6 +39,30 @@ The server listens on http://127.0.0.1:3020. SQLite stores signed events in `dat
 
 The optional relay’s `stats()` method returns local counters for memory, accepted and rejected requests, log size, open event streams and active submissions. It never returns people, messages or client addresses. The HTTP service does not publish these counters. The submission limit uses the socket address. Put a per-client rate limit on a reverse proxy and remember that upstream connections from one proxy share a budget.
 
+### Run an invitation-only relay
+
+For a small trial, give the group **one dedicated HTTPS service** and a separate database. Use the same website on every device, with a different invitation for each person. Open the first invitation on the organizer’s original device. This service keeps public records for people on different schedules. It does not send notifications to closed browsers.
+
+Prepare a private directory as the service user. Stop the service before changing its database. These commands assume a new database, a reverse proxy to loopback port 3021 and a site at `https://302.social`. Substitute your relay’s origin.
+
+```sh
+mkdir -m 700 data/group
+node examples/invitation.js --host-link data/group/history.sqlite https://relay.example.org https://302.social data/group/start.txt
+ACCESS_ORIGIN=https://relay.example.org DB=data/group/history.sqlite PORT=3021 REPORT_SECONDS=3600 node protocol/relay.js
+```
+
+Create the parent `data` directory first if needed. Keep that directory, the invitation, the SQLite files and any backups outside the web root and source control. Open the single link in `start.txt` privately within 24 hours. It gives the first claimant organizer access. Remove the file after use. The original device can create ordinary invitations. Send each one directly to its intended recipient and check in person. Anyone with a still-unused link can claim it. A new member can download the full public log even before linking. **Message contents have separate encryption.** The operator and other participants can still see addresses, timing, approximate size and the history of links, reports and blocks. Participants can copy and redistribute records.
+
+The invitation-only database refuses to start without the configured origin. Do not use a previous version of the relay that predates the access check. Never mirror the database into a public relay. Restrict traffic at the proxy, forward the Authorization header, avoid logging headers or request bodies, disable caching and leave the event stream unbuffered. Use aggregate [capacity reports](#know-when-the-relay-needs-more-room). Keep a separate protected backup and test recovery before relying on this service.
+
+To end someone’s service access, stop the service, confirm the full public profile key and run the following command. Restart with the same settings. This also retires any open invitations issued by that profile. It cannot erase recipients’ copies or change any link on their behalf.
+
+```sh
+node examples/invitation.js --remove-profile data/group/history.sqlite https://relay.example.org PUBLIC_PROFILE_KEY
+```
+
+For a custom client, parse a link locally with [readRelayInvitation](protocol/relay-access.js). Display the actual service origin and wait for consent. Keep a durable copy of the identity before redeeming an invitation. Use `new RelayAccess(origin, me)`, `await access.connect(invitation)` on first use and `await access.connect()` on later visits. Pass the access object as the second argument to `new RelayView(origin, access)`. Use `access.request` for the signed submission and `access.watch(changed, paused)` to listen for update counts. Call `access.close()` on lock. The [transport extension](docs/protocol.md#invitation-only-service-access) is optional.
+
 ### Start a new relay from a browser network
 
 **Serving the database makes the entire signed history available to anyone who can reach the relay.** This includes old links, removals, reports, blocks, posts and encrypted mail addresses. Keep the database and input file outside the web root. Review what you are about to share with the people involved. Never use a backup as an update.

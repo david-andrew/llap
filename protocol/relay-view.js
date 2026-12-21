@@ -39,9 +39,11 @@ function permutation(values, limit) {
 export class RelayView {
   #base
   #cache
-  constructor(base) {
+  #options
+  constructor(base, { request } = {}) {
     if (typeof base !== 'string') throw Error('Choose a relay address.')
     this.#base = base
+    this.#options = { request }
   }
   async #stage(local, remote, order) {
     const before = local.tip
@@ -63,7 +65,7 @@ export class RelayView {
   async join(local) {
     const before = local.tip
     const remote = new Network()
-    await sync(remote, this.#base)
+    await sync(remote, this.#base, 0, undefined, this.#options)
     if (local.tip !== before) changed()
     if (local.events.size > remote.events.size) missing()
     for (const key of local.events.keys()) if (!remote.events.has(key)) missing()
@@ -103,12 +105,12 @@ export class RelayView {
     const before = local.tip
     if (position === null) {
       const next = local.copy()
-      await sync(next, this.#base, next.events.size)
+      await sync(next, this.#base, next.events.size, undefined, this.#options)
       if (local.tip !== before) changed()
       return { next, tip: next.tip, position: null }
     }
     const remote = await this.#restore(local, position)
-    await sync(remote, this.#base, remote.events.size)
+    await sync(remote, this.#base, remote.events.size, undefined, this.#options)
     if (local.tip !== before) changed()
     if (remote.events.size > maxBatch) throw Error('The relay has too many records for this view.')
     return this.#stage(local, remote, Object.freeze([...position.order]))

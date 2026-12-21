@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+import { canon, utf, encode, decode } from './events.js'
+import { literal, matches, id, instant, signature } from './fields.js'
+import { readResponse } from './codec.js'
+
+// An invitation grants access to one service. It is never a graph event.
+export const invitationPrefix = 'llap:join:1:'
+export const lifetime = 24 * 60 * 60 * 1000
+export const accessOrigin = (value) => {
+  if (typeof value !== 'string' || value.length > 240) return false
+  try {
+    const url = new URL(value)
+    return (
+      url.origin === value &&
+      (url.protocol === 'https:' ||
+        (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
+    )
+  } catch {
+    return false
+  }
+}
+const invitationShape = { origin: accessOrigin, code: id, until: instant }
+function checkInvitation(data) {
+  if (!matches(data, invitationShape)) throw Error('Open the complete invitation from your friend.')
+  if (data.until <= Date.now())
+    throw Error('This invitation expired. Ask your friend for a new one.')
+  return Object.freeze(data)
+}
+
+export function invitationText(data) {
+  const { origin, code, until } = checkInvitation({ ...data })
+  return invitationPrefix + encode(utf(origin)) + ':' + code + ':' + until
+}
+export function readRelayInvitation(value) {
+  let data
+  try {
+    if (typeof value !== 'string' || value.length > 512 || !value.startsWith(invitationPrefix))
+      throw Error()
+    const [address, code, expires, ...rest] = value.slice(invitationPrefix.length).split(':')
+    const origin = new TextDecoder('utf-8', { fatal: true }).decode(decode(address))
+    if (rest.length || encode(utf(origin)) !== address || !/^[1-9][0-9]{0,15}$/.test(expires))
+      throw Error()
+    data = { origin, code, until: Number(expires) }
+  } catch {
+    throw Error('Open the complete invitation from your friend.')
+  }
+  return checkInvitation(data)
+}
+const question = { origin: accessOrigin, nonce: id, until: instant }
+const validQuestion = (q, service) =>
+  matches(q, question) &&
+  q.origin === service &&
+  q.until > Date.now() &&
+  q.until <= Date.now() + 4 * 60_000
+const message = (data) => utf('llap.relay.access.v1\n' + canon(data))
+const optionalId = (v) => v === null || id(v)
+const invalid = () =>
+  new Error('Couldn’t confirm access. Check the service address and the time on this device.')
+export async function answerRelay(me, service, question, code = null) {
+  const data = { request: structuredClone(question), owner: me.id, grant: me.grant ?? null, code }
+  if (
+    !validQuestion(data.request, service) ||
+    !id(data.owner) ||
+    !optionalId(data.grant) ||
+    !optionalId(code) ||
+    (code && data.grant)
+  )
+    throw invalid()
+  const key = await crypto.subtle.importKey('pkcs8', decode(me.signKey), 'Ed25519', false, ['sign'])
+  return {
+    ...data,
+    sig: encode(new Uint8Array(await crypto.subtle.sign('Ed25519', key, message(data)))),
+  }
+}
+
+// Supply the key from the service's current verified history for a grant.
+// The server must consume the expected nonce and recheck access after awaits.
+export async function checkRelayAnswer(proof, expected, key) {
+  if (
+    !matches(proof, {
+      request: (v) => validQuestion(v, expected?.origin),
+      owner: id,
+      grant: optionalId,
+      code: optionalId,
+      sig: signature,
+    }) ||
+    canon(proof.request) !== canon(expected) ||
+    !id(key) ||
+    (!proof.grant && proof.owner !== key) ||
+    (proof.grant && proof.code)
+  )
+    throw invalid()
+  const { sig, ...data } = proof
+  const pub = await crypto.subtle.importKey('raw', decode(key), 'Ed25519', false, ['verify'])
+  if (
+    !(await crypto.subtle.verify('Ed25519', pub, decode(sig), message(data))) ||
+    expected.until <= Date.now()
+  )
+    throw invalid()
+}
+export class RelayDenied extends Error {}
+const unavailable = () =>
+  new RelayDenied(
+    'Access is unavailable. Check your invitation or contact the person who runs this relay.',
+  )
+const sameOrigin = {
+  redirect: 'error',
+  credentials: 'omit',
+  cache: 'no-store',
+  referrerPolicy: 'no-referrer',
+}
+const boolean = (v) => typeof v === 'boolean'
+function post(data) {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }
+}
+async function body(response) {
+  if ([401, 403].includes(response.status)) {
+    void response.body?.cancel().catch(() => {})
+    throw unavailable()
+  }
+  return readResponse(response, 4096)
+}
+
+// Short-lived bearer credentials are memory-only. Use a new access object per
+// unlocked profile and origin. Never sign because an unknown URL returned 401.
+export class RelayAccess {
+  #origin
+  #me
+  #session
+  #pending
+  #lifetime = new AbortController()
+  constructor(origin, me) {
+    if (!accessOrigin(origin)) throw Error('Choose a secure relay address.')
+    this.#origin = origin
+    this.#me = me
+  }
+  get origin() {
+    return this.#origin
+  }
+  get canInvite() {
+    return this.#session?.canInvite === true
+  }
+  async #login(code, signal) {
+    const init = { ...sameOrigin, signal }
+    const q = await body(
+      await fetch(this.#origin + '/v1/access/challenge', { ...init, ...post({}) }),
+    )
+    const proof = await answerRelay(this.#me, this.#origin, q, code)
+    const result = await body(
+      await fetch(this.#origin + '/v1/access/session', { ...init, ...post(proof) }),
+    )
+    signal.throwIfAborted()
+    if (
+      !matches(result, { token: id, until: instant, canInvite: boolean }) ||
+      result.until <= Date.now() ||
+      result.until > Date.now() + 20 * 60_000
+    )
+      throw unavailable()
+    this.#session = result
+  }
+  async connect(invitation = null, signal) {
+    this.#lifetime.signal.throwIfAborted()
+    signal?.throwIfAborted()
+    if (invitation !== null && checkInvitation({ ...invitation }).origin !== this.#origin)
+      throw unavailable()
+    if (invitation && (this.#pending || this.#session))
+      throw Error('Open this invitation in a new relay connection.')
+    if (this.#session?.until > Date.now() + 5000) return
+    if (!this.#pending) {
+      const signals = [this.#lifetime.signal, AbortSignal.timeout(15_000)]
+      if (signal) signals.push(signal)
+      this.#pending = this.#login(invitation?.code ?? null, AbortSignal.any(signals)).finally(
+        () => {
+          this.#pending = undefined
+        },
+      )
+    }
+    await this.#pending
+    this.#lifetime.signal.throwIfAborted()
+    signal?.throwIfAborted()
+  }
+  request = async (url, init = {}) => {
+    const destination = new URL(url)
+    if (
+      destination.origin !== this.#origin ||
+      destination.username ||
+      destination.password ||
+      destination.hash ||
+      !['/v1/events', '/v1/updates', '/v1/invitations'].includes(destination.pathname)
+    )
+      throw unavailable()
+    const signals = [this.#lifetime.signal]
+    if (init.signal) signals.push(init.signal)
+    const signal = AbortSignal.any(signals)
+    for (let i = 0; i < 2; i++) {
+      await this.connect(null, signal)
+      const current = this.#session
+      const headers = new Headers(init.headers)
+      headers.set('Authorization', 'Bearer ' + current.token)
+      const result = await fetch(destination, { ...init, ...sameOrigin, headers, signal })
+      if (result.status !== 401) return result
+      void result.body?.cancel().catch(() => {})
+      if (current === this.#session) this.#session = undefined
+    }
+    throw unavailable()
+  }
+  async invite(signal) {
+    const signals = [AbortSignal.timeout(15000)]
+    if (signal) signals.push(signal)
+    const result = await body(
+      await this.request(this.#origin + '/v1/invitations', {
+        ...post({}),
+        signal: AbortSignal.any(signals),
+      }),
+    )
+    if (result?.origin !== this.#origin) throw unavailable()
+    return checkInvitation(result)
+  }
+  // EventSource accepts no Authorization header. Read just the bounded
+  // count frames from this relay with fetch instead. Counts are wakeups,
+  // never evidence that a record is authentic or that a message arrived.
+  watch(changed, paused) {
+    const stop = new AbortController()
+    const signal = AbortSignal.any([this.#lifetime.signal, stop.signal])
+    let retry,
+      backoff = 1000
+    async function run(access) {
+      const attempt = new AbortController()
+      const timeout = () => attempt.abort()
+      let timer = setTimeout(timeout, 20_000),
+        reader
+      try {
+        const response = await access.request(access.origin + '/v1/updates', {
+          signal: AbortSignal.any([signal, attempt.signal]),
+        })
+        if (
+          !response.ok ||
+          response.headers.get('content-type')?.split(';')[0] !== 'text/event-stream' ||
+          !response.body
+        )
+          throw Error('Live updates are unavailable.')
+        reader = response.body.getReader()
+        const decode = new TextDecoder('utf-8', { fatal: true })
+        let buffer = ''
+        for (;;) {
+          clearTimeout(timer)
+          timer = setTimeout(timeout, 65_000)
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value.length > 64 * 1024) throw Error('Unexpected update stream.')
+          buffer += decode.decode(value, { stream: true })
+          let n, latest
+          while ((n = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.slice(0, n).replace(/\r$/, '')
+            buffer = buffer.slice(n + 1)
+            if (line.length > 256) throw Error('Unexpected update stream.')
+            if (!line || line.startsWith(':')) continue
+            if (!/^data: ?(?:0|[1-9]\d{0,9})$/.test(line)) throw Error('Unexpected update stream.')
+            latest = Number(line.slice(5))
+          }
+          if (buffer.length > 256) throw Error('Unexpected update stream.')
+          if (latest !== undefined && !signal.aborted) {
+            backoff = 1000
+            changed(latest)
+          }
+        }
+        if (!signal.aborted) paused()
+      } catch (error) {
+        if (!signal.aborted) paused(error)
+        if (error instanceof RelayDenied) backoff = 60_000
+      } finally {
+        clearTimeout(timer)
+        attempt.abort()
+        if (reader) void reader.cancel().catch(() => {})
+        if (!signal.aborted) {
+          retry = setTimeout(() => void run(access), backoff)
+          backoff = Math.min(60000, backoff * 2)
+        }
+      }
+    }
+    signal.addEventListener('abort', () => clearTimeout(retry), { once: true })
+    if (!signal.aborted) void run(this)
+    return { close: () => stop.abort() }
+  }
+  close() {
+    this.#lifetime.abort()
+    this.#session = undefined
+    this.#me = undefined
+  }
+}

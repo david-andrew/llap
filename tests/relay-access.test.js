@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { identity } from '../protocol/events.js'
+import { Network } from '../protocol/network.js'
+import { revokeDevice, grantDevice } from '../protocol/devices.js'
+import { relay } from '../protocol/relay.js'
+import { RelayView } from '../protocol/relay-view.js'
+import {
+  accessOrigin,
+  invitationText,
+  readRelayInvitation,
+  answerRelay,
+  RelayAccess,
+  RelayDenied,
+} from '../protocol/relay-access.js'
+
+const local = 'http://127.0.0.1'
+const allow = (who, name = 'Person') => ({ type: 'profile', name, box: who.box, bio: '' })
+const post = (text) => ({ type: 'post', text, topic: '', place: '' })
+async function service(t, setup) {
+  const dir = await mkdtemp(join(tmpdir(), 'llap-service-'))
+  const file = join(dir, 'history.sqlite')
+  let r
+  const requests = []
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url])
+    return r.handle(req, res)
+  })
+  t.after(async () => {
+    server.closeAllConnections()
+    server.close()
+    r?.close()
+    await rm(dir, { force: true, recursive: true })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = local + ':' + server.address().port
+  if (setup) await setup({ dir, file, base })
+  const start = async () => {
+    r = await relay(file, { accessOrigin: base })
+  }
+  await start()
+  async function publish(access, me, body) {
+    const wire = await r.net.make(me, body)
+    return access.request(base + '/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(wire),
+    })
+  }
+  async function fresh(invitation = r.access.issue(), me = identity()) {
+    me = await me
+    const access = new RelayAccess(base, me)
+    await access.connect(invitation)
+    const response = await publish(access, me, allow(me))
+    assert.equal(response.status, 200)
+    return { access, me }
+  }
+  return {
+    get r() {
+      return r
+    },
+    base,
+    dir,
+    file,
+    requests,
+    publish,
+    fresh,
+    async restart() {
+      r.close()
+      r = null
+      await start()
+    },
+  }
+}
+
+test('an invitation belongs to a specific secure origin and expires separately from a graph link', async () => {
+  const me = await identity()
+  const invite = { origin: 'https://relay.example.org', code: me.id, until: Date.now() + 40000 }
+  const text = invitationText(invite)
+  assert.deepEqual(readRelayInvitation(text), invite)
+  for (const value of [
+    text + '.',
+    text + ':extra',
+    '#' + text,
+    text.replace(me.id, 'x'),
+    'llap:join:1:',
+    '',
+    false,
+  ])
+    assert.throws(() => readRelayInvitation(value))
+  for (const origin of [
+    'https://login@site.example',
+    'https://example.org/',
+    'https://example.org#fail',
+    'http://example.org',
+    'http://localhost.example.org',
+    'data:text/plain,x',
+    'null',
+    'https://relay.example.org:443',
+  ])
+    assert.equal(accessOrigin(origin), false)
+  assert.throws(() => invitationText({ ...invite, until: Date.now() - 1000 }))
+  const a = new RelayAccess('https://other.example.org', me)
+  await assert.rejects(a.connect(invite), RelayDenied)
+  await assert.rejects(a.request(invite.origin + '/v1/events'), RelayDenied)
+  await assert.rejects(a.request(a.origin + '/other'), RelayDenied)
+  a.close()
+  await assert.rejects(a.connect(), { name: 'AbortError' })
+})
+test('an invitation admits one profile, fresh logins and restarts keep signed data and device permissions separate', async (t) => {
+  const s = await service(t)
+  const { base } = s
+  const invitation = s.r.access.issue({ host: true })
+  for (const path of ['/v1/events', '/v1/updates']) {
+    assert.equal((await fetch(base + path)).status, 401)
+    const preflight = await fetch(base + path, { method: 'OPTIONS' })
+    assert.equal(preflight.status, 204)
+    assert.match(preflight.headers.get('access-control-allow-headers'), /authorization/)
+  }
+  const { me, access } = await s.fresh(invitation)
+  assert.ok(access.canInvite)
+  const second = await access.invite()
+  const one = new RelayAccess(base, await identity())
+  const two = new RelayAccess(base, await identity())
+  const settled = await Promise.allSettled([one.connect(second), two.connect(second)])
+  assert.deepEqual(settled.map((v) => v.status).sort(), ['fulfilled', 'rejected'])
+  await assert.rejects(new RelayAccess(base, await identity()).connect(second), RelayDenied)
+  const next = await access.invite()
+  const guest = await s.fresh(next)
+  assert.equal(guest.access.canInvite, false)
+  await assert.rejects(guest.access.invite(), RelayDenied)
+  assert.equal(s.r.net.canMessage(me.id, guest.me.id), false)
+  assert.equal((await s.publish(guest.access, me, post('another author'))).status, 403)
+  assert.equal((await s.publish(access, me, post('hello'))).status, 200)
+  const view = new RelayView(base, guest.access)
+  const before = await view.join(new Network())
+  assert.equal(before.next.events.size, 3)
+  await assert.rejects(s.r.pull(base), /not repeat/)
+  assert.ok(!JSON.stringify([...s.r.net.events.values()]).includes(invitation.code))
+  for (const { code } of [invitation, next, second]) {
+    assert.ok(!JSON.stringify(s.requests).includes(code))
+    assert.ok(!JSON.stringify(s.r.stats()).includes(code))
+  }
+  await s.restart()
+  assert.equal((await s.publish(access, me, post('after restart'))).status, 200)
+  const after = await view.refresh(before.next)
+  assert.equal(after.next.events.size, 4)
+  const known = new RelayAccess(base, me)
+  await known.connect(invitation)
+  assert.equal(known.canInvite, true)
+  const pending = await access.invite()
+  assert.equal(s.r.access.revoke(me.id), true)
+  await assert.rejects(known.request(base + '/v1/events'), RelayDenied)
+  await assert.rejects(new RelayAccess(base, await identity()).connect(pending), RelayDenied)
+  await assert.rejects(access.connect(null, AbortSignal.abort()), { name: 'AbortError' })
+  await s.restart()
+  await assert.rejects(new RelayAccess(base, me).connect(s.r.access.issue()), RelayDenied)
+  await assert.rejects(relay(s.file), /ACCESS_ORIGIN/)
+  await assert.rejects(relay(s.file, { accessOrigin: 'https://else.example' }), /ACCESS_ORIGIN/)
+})
+test('a fresh challenge is one-use and checks the selected service and the exact device', async (t) => {
+  const { r, base } = await service(t)
+  const me = await identity()
+  const slot = r.access.issue({ host: true })
+  const q = r.access.challenge({})
+  await assert.rejects(answerRelay(me, 'https://bad.example', q, slot.code))
+  const proof = await answerRelay(me, base, q, slot.code)
+  const session = await r.access.login(proof)
+  assert.ok(session.canInvite)
+  await assert.rejects(r.access.login(proof))
+  const next = r.access.challenge({})
+  const changed = await answerRelay(me, base, next)
+  await assert.rejects(r.access.login({ ...changed, code: slot.code }))
+  await assert.rejects(r.access.login(changed))
+  const expired = r.access.challenge({})
+  await assert.rejects(answerRelay(me, base, { ...expired, until: Date.now() - 1 }))
+  assert.equal(r.net.events.size, 0)
+})
+test('revoking a paired device cuts off its subscription and leaves the original profile online', async (t) => {
+  const s = await service(t)
+  const { me, access } = await s.fresh(s.r.access.issue({ host: true }))
+  const key = await identity()
+  const grant = await s.publish(access, me, grantDevice(key.id, key.box))
+  const tablet = { ...key, id: me.id, device: key.id, grant: (await grant.json()).id }
+  const other = new RelayAccess(s.base, tablet)
+  await other.connect()
+  assert.equal(other.canInvite, false)
+  await assert.rejects(other.invite(), RelayDenied)
+  assert.equal((await s.publish(other, tablet, post('from tablet'))).status, 200)
+  assert.equal((await s.publish(other, me, post('from primary'))).status, 403)
+  const updates = await other.request(s.base + '/v1/updates', { signal: AbortSignal.timeout(4000) })
+  const reader = updates.body.getReader()
+  assert.equal((await reader.read()).done, false)
+  const result = await s.publish(access, me, revokeDevice(s.r.net, tablet.grant))
+  assert.equal(result.status, 200)
+  assert.equal((await reader.read()).done, true)
+  await assert.rejects(other.request(s.base + '/v1/events'), RelayDenied)
+  assert.equal((await access.request(s.base + '/v1/events')).status, 200)
+})
+test('the local host invitation is written once, with no session token in a log or event', async (t) => {
+  const command = fileURLToPath(new URL('../examples/invitation.js', import.meta.url))
+  let invite
+  const s = await service(t, async ({ dir, file, base }) => {
+    const out = join(dir, 'join.txt')
+    const args = [command, '--host-link', file, base, 'https://site.example', out]
+    const output = execFileSync(process.execPath, args, { encoding: 'utf-8' })
+    const value = (await readFile(out, 'utf-8')).trim()
+    if (process.platform !== 'win32') assert.equal((await stat(out)).mode & 0o777, 0o600)
+    assert.ok(value.startsWith('https://site.example/#llap:join:1:'))
+    invite = readRelayInvitation(value.split('#')[1])
+    assert.ok(!output.includes(invite.code))
+    assert.throws(() => execFileSync(process.execPath, args, { stdio: 'pipe' }))
+    assert.equal((await readFile(out, 'utf-8')).trim(), value)
+  })
+  const { me, access } = await s.fresh(invite)
+  assert.equal(access.canInvite, true)
+  execFileSync(process.execPath, [command, '--remove-profile', s.file, s.base, me.id])
+  await assert.rejects(access.request(s.base + '/v1/events'), RelayDenied)
+})
+
+test(
+  'a protected stream carries counts and closes with the unlocked profile',
+  { timeout: 6000 },
+  async (t) => {
+    const s = await service(t)
+    const { access, me } = await s.fresh()
+    const ready = Promise.withResolvers(),
+      changed = Promise.withResolvers()
+    const watch = access.watch(
+      (count) => {
+        if (count === 1) ready.resolve()
+        if (count === 2) changed.resolve()
+      },
+      (error) => {
+        ready.reject(error)
+        changed.reject(error)
+      },
+    )
+    t.after(() => watch.close())
+    await ready.promise
+    await s.publish(access, me, post('signal only'))
+    await changed.promise
+    assert.equal(
+      s.requests.some(([method, path]) => method === 'GET' && path === '/v1/updates'),
+      true,
+    )
+    access.close()
+    await assert.rejects(access.request(s.base + '/v1/updates'), { name: 'AbortError' })
+  },
+)
+test('a denied and a malformed request do not redeem a valid invitation', async (t) => {
+  const s = await service(t)
+  const data = s.r.access.issue()
+  const owner = await identity()
+  const q = s.r.access.challenge({})
+  const answer = await answerRelay(owner, s.base, q, data.code)
+  await assert.rejects(s.r.access.login({ ...answer, owner: (await identity()).id }))
+  const second = await s.fresh(data, owner)
+  await assert.rejects(new RelayAccess(s.base, owner).connect(s.r.access.issue()), RelayDenied)
+  assert.equal(second.access.canInvite, false)
+  assert.equal(
+    (
+      await fetch(s.base + '/v1/access/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ proof: 'x'.repeat(4096) }),
+      })
+    ).status,
+    413,
+  )
+  assert.equal(s.r.net.events.size, 1)
+})
