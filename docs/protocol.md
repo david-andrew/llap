@@ -255,7 +255,16 @@ Consider only active events from reachable authors. Resolve definitions before e
 
 An immutable roster is an array of 2–8 distinct profile IDs including the author, sorted by ascending ASCII code. Always require paths from each member to every other member, both when sending and when displaying messages. Re-evaluate on any graph change. A roster change starts a separate conversation. Keep quoted replies in the same conversation. The signed mail body contains type, members and box. The context is the object `{purpose:"mail",author,members}`. Everyone who receives the public log can see who is speaking, when, the roster, which devices were addressed and approximate sizes.
 
-Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `message` and text of 1–2,000 units. A letter uses mode `letter`, subject of 1–150 units and text of 1–64,000 units. Both support an optional reply event ID. A group of three or more may include a group name of 1–64 units in group. Names and subjects exclude ASCII controls and bidirectional override and isolate controls. Parse unambiguously, validate fields again after opening and display as text only.
+Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `message` and text of 1–2,000 units. A letter uses mode `letter`, subject of 1–150 units and text of 1–64,000 units. All modes support an optional reply event ID. A group of three or more may include a group name of 1–64 units in group. Names, subjects and photo descriptions exclude ASCII controls and bidirectional override and isolate controls. Parse unambiguously, validate fields again after opening and display text fields as plain text.
+
+### Photos and short voice notes
+
+These optional modes use the same mail envelope. The required fields are mode, text, mime, data and exactly one of alt or duration. Text is a caption or transcript of 0–2,000 units. Data is the actual media encoded as canonical unpadded base64url. Require 12–172,032 decoded bytes. The attachment and all of these fields go **inside** the encrypted envelope. The signed roster, device list, time and overall size remain public. A reader that lacks a mode can still carry the event unchanged.
+
+* Mode `photo` requires mime `image/jpeg` and alt, a nonblank description of 1–200 units. The bytes begin with `FF D8 FF` and end with `FF D9`.
+* Mode `voice` requires duration, an integer of 1–30,000 milliseconds, and one of three audio containers. For `audio/webm` require `1A 45 DF A3` at byte zero. For `audio/ogg` require ASCII `OggS` at zero. For `audio/mp4` require ASCII `ftyp` at offset four. Omit codec parameters from mime.
+
+Container markers and the sender’s time estimate do not validate a media stream or bound decoding cost. Re-encode photos before sending to omit the original metadata. Use a trusted local decoder only on request, never autoplay or load a remote URL, support text alongside the media and explain when playback is unavailable. Cancel capture when leaving the recorder. Refuse to send on unexpected recipient changes until the sender reviews them. Keep unsent media out of ordinary draft sync.
 
 ### Reviewing receiving devices
 

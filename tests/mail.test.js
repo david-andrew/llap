@@ -5,7 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Network, wireOf } from '../protocol/network.js'
-import { identity } from '../protocol/events.js'
+import { identity, encode, utf } from '../protocol/events.js'
+import { sealEnvelope } from '../protocol/envelope.js'
 import { grantDevice, revokeDevice } from '../protocol/devices.js'
 import {
   prepareMail,
@@ -14,6 +15,9 @@ import {
   conversationId,
   roster,
   maxLetter,
+  maxAttachmentBytes,
+  maxVoiceMs,
+  recipientSlots,
 } from '../protocol/mail.js'
 import { pack, unpack, merge } from '../protocol/transfer.js'
 import { prepareDelivery, openDelivery, deliveryPrefix } from '../protocol/delivery.js'
@@ -53,6 +57,81 @@ async function people() {
   return { a, b, c, d, device, link, net, sendText, group: [a.id, b.id, c.id] }
 }
 const note = { mode: 'message', text: 'Let’s talk about the garden.' }
+const encoded = (start, n = 32, end = []) => {
+  const bytes = new Uint8Array(n)
+  bytes.set(start)
+  bytes.set(end, n - end.length)
+  return encode(bytes)
+}
+const clip = {
+  mode: 'voice',
+  text: 'Meet us at the blue gate.',
+  mime: 'audio/ogg',
+  duration: maxVoiceMs,
+  data: encoded([79, 103, 103, 83]),
+}
+const photo = {
+  mode: 'photo',
+  text: '',
+  mime: 'image/jpeg',
+  alt: 'A pair of painted gates',
+  data: encoded([255, 216, 255], maxAttachmentBytes, [255, 217]),
+}
+test('photos and short recordings share the same private roster and history controls as text', async () => {
+  const { net, a, b, c, d, device, sendText, group } = await people()
+  const sent = await sendText(c, group, { ...photo, group: 'Walkers' })
+  const phone = await device(b)
+  await assert.rejects(openMail(net, phone, sent))
+  const key = await messageKeyForSync(net, b, sent)
+  assert.deepEqual(await openMail(net, phone, sent, key), { ...photo, group: 'Walkers' })
+  for (const data of [
+    { ...clip, reply: sent.id },
+    { ...clip, mime: 'audio/webm', data: encoded([26, 69, 223, 163]) },
+    { ...clip, mime: 'audio/mp4', duration: 1, data: encoded([0, 0, 0, 32, 102, 116, 121, 112]) },
+  ]) {
+    const event = await sendText(phone, group, data)
+    for (const secret of [data.text, data.mime, data.data, sent.id])
+      assert.ok(!JSON.stringify(event.body).includes(secret))
+    for (const who of [a, b, c, phone]) assert.deepEqual(await openMail(net, who, event), data)
+    await assert.rejects(openMail(net, d, event))
+  }
+  for (const hidden of [photo.alt, photo.mime, photo.data, 'Walkers'])
+    assert.ok(!JSON.stringify(sent.body).includes(hidden))
+  const pair = await sendText(a, [a.id, c.id], clip)
+  assert.deepEqual(await openMail(net, c, pair), clip)
+  await assert.rejects(openMail(net, b, pair))
+  await send(net, c, { type: 'cut', to: a.id, block: true })
+  await assert.rejects(openMail(net, phone, sent, key))
+  await assert.rejects(openMail(net, a, pair))
+})
+test('mail checks media fields before sealing and after opening independently encoded data', async () => {
+  const { net, a, b, group } = await people()
+  for (const data of [
+    ...[-1, 0, 1.2, maxVoiceMs + 1].map((duration) => ({ ...clip, duration })),
+    { ...clip, data: 'https://example.org/voice.ogg' },
+    { ...clip, data: clip.data + '=' },
+    { ...clip, data: encoded([79, 103, 103, 83], maxAttachmentBytes + 1) },
+    { ...clip, data: encoded([79, 103, 103, 83], 11) },
+    { ...clip, mime: 'audio/mp4' },
+    { ...clip, mime: 'image/jpeg', data: photo.data },
+    { ...clip, mime: 'audio/ogg;codecs=opus' },
+    { ...clip, url: 'https://example.org' },
+    { ...photo, alt: ' ' },
+    { ...photo, alt: 'x'.repeat(201) },
+    { ...photo, mime: 'image/svg+xml' },
+    { ...photo, data: encoded([255, 216, 255]) },
+    { ...photo, text: 'x'.repeat(2001) },
+  ])
+    await assert.rejects(prepareMail(net, a, group, data))
+  const members = roster(group)
+  const box = await sealEnvelope(
+    { purpose: 'mail', author: a.id, members },
+    recipientSlots(net, members),
+    utf(JSON.stringify({ ...clip, mime: 'text/html' })),
+  )
+  const event = await send(net, a, { type: 'mail', members, box })
+  await assert.rejects(openMail(net, b, event), /attachment/)
+})
 test('a letter is one signed envelope for all participants and active devices', async () => {
   const { net, a, b, c, d, device, sendText, group } = await people()
   const phone = await device(a),

@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-import { id, matches, literal, string, sortedKeys } from './fields.js'
+import { id, matches, literal, string, sortedKeys, decode } from './fields.js'
 import { utf, parseJson } from './codec.js'
 import { sealEnvelope, unseal, retainKey } from './envelope.js'
 import { canSign, archivedGrant } from './devices.js'
@@ -11,21 +11,63 @@ export { recipientSlots }
 
 export const maxMembers = 8
 export const maxLetter = 64000
+export const maxAttachmentBytes = 168 * 1024
+export const maxVoiceMs = 30_000
 const byteLimit = 256 * 1024
 const context = (author, members) => ({ purpose: 'mail', author, members })
 const allowedTitle = (limit) => (text) =>
   string(limit, true)(text) && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(text)
 const optional = { reply: id, group: allowedTitle(64) }
-function validText(data, members) {
+const signatures = new Map([
+  ['audio/webm', [0x1a, 0x45, 0xdf, 0xa3]],
+  ['audio/ogg', [0x4f, 0x67, 0x67, 0x53]],
+  ['audio/mp4', [0x66, 0x74, 0x79, 0x70]],
+  ['image/jpeg', [0xff, 0xd8, 0xff]],
+])
+// This checks only the declared container. A reader must still treat the
+// content, claimed duration and decoded dimensions as untrusted.
+function attachment(data) {
+  const shared = { text: string(2000), data: string(Math.ceil((maxAttachmentBytes * 4) / 3)) }
+  if (
+    !matches(
+      data,
+      {
+        ...shared,
+        mode: literal('photo'),
+        mime: literal('image/jpeg'),
+        alt: allowedTitle(200),
+      },
+      optional,
+    ) &&
+    !matches(
+      data,
+      {
+        ...shared,
+        mode: literal('voice'),
+        mime: (v) => v !== 'image/jpeg' && signatures.has(v),
+        duration: (v) => Number.isSafeInteger(v) && v > 0 && v <= maxVoiceMs,
+      },
+      optional,
+    )
+  )
+    return false
+  const bytes = decode(data.data)
+  if (bytes.length < 12 || bytes.length > maxAttachmentBytes) return false
+  const offset = data.mime === 'audio/mp4' ? 4 : 0
+  if (!signatures.get(data.mime).every((byte, i) => bytes[i + offset] === byte)) return false
+  return data.mode !== 'photo' || (bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9)
+}
+function validMail(data, members) {
   if (
     !matches(data, { mode: literal('message'), text: string(2000, true) }, optional) &&
     !matches(
       data,
       { mode: literal('letter'), subject: allowedTitle(150), text: string(maxLetter, true) },
       optional,
-    )
+    ) &&
+    !attachment(data)
   )
-    throw Error('Check the length, message and subject.')
+    throw Error('Check the message, length and any attachment.')
   if (members.length === 2 && data.group) throw Error('Only groups have a group name.')
   return data
 }
@@ -43,7 +85,7 @@ export async function prepareMail(net, me, members, data, expected) {
     throw Error('Everyone needs a current path to everyone else.')
   const initial = audienceSlots(net, audience)
   if (expected !== undefined) checkAudience(net, audience, expected)
-  const bytes = utf(JSON.stringify(validText(structuredClone(data), audience)))
+  const bytes = utf(JSON.stringify(validMail(structuredClone(data), audience)))
   if (bytes.length > byteLimit) throw Error('Shorten this letter and try again.')
   const box = await sealEnvelope(context(me.id, audience), recipientSlots(net, audience), bytes)
   checkAudience(net, audience, initial)
@@ -91,7 +133,7 @@ export async function openMail(net, me, e, retained) {
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
   const { members, box } = e.body
   const bytes = await unseal(context(e.author, members), box, me, retained)
-  const decoded = validText(parseJson(bytes, byteLimit), members)
+  const decoded = validMail(parseJson(bytes, byteLimit), members)
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
   return Object.freeze(decoded)
 }
