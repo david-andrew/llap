@@ -278,6 +278,19 @@ For a private carrier file, start from an existing group of 2–8 people with pa
 
 This method uses the same key material as mail, with a separate context. It has the same limitations around key compromise, retained copies and incomplete revocation information. A share dialog opening gives no assurance of delivery or reading.
 
+### Compact encrypted updates
+
+For a repeat exchange, a device can omit the predecessors of records each recipient has already supplied. A group still shares public history, including encrypted mail addresses. Require the same consent as for a full file. A compact file needs previously verified records on every receiving device. It cannot introduce people, recover a signing key or establish a claim that a sender’s history is complete.
+
+1. After verifying a full update from one device, remember up to 128 of its terminal event IDs for that slot locally. A terminal record is one that no record in the set names as `prev`. Choose a subset if necessary. A missing hint increases the amount of data to send. Never infer receipt by any other device belonging to the person.
+2. For every current recipient slot walk `prev` back from the remembered IDs in your verified local log. Include each starting ID. Follow no other fields. Intersect the sets across all recipient slots. Represent the intersection by its terminal IDs, retaining at most 128, sorted in ascending ASCII order without duplicates, as `base`. Recompute the omitted set from this base. If a slot has no common history, a sending device’s grant is absent from the common history or a record needed for a hint is missing, use a full file.
+3. Put all other wire records in original local log order in `events`, with between 1 and 25,000 entries. Compute `digest` as unpadded base64url SHA-256 of UTF-8 of `llap.changes.events.v1`, LF and the canonical JSON array of their event IDs in that order. The receipt has exactly `{v:1,sender,slot,members,targets,base,digest,sig}`. The sender, slot and members follow the full-file rules. Targets is the complete sorted list of 1–63 recipient slots. Sign UTF-8 of `llap.changes.v1`, LF and the canonical receipt excluding sig.
+4. Gzip the UTF-8 JSON object `{receipt,events}` and seal for exactly those slots with context `{purpose:"changes",v:1}`. Use the full-file size limits and prefix the canonical envelope with `llap:changes:1:`. Abort preparation if the local log changes.
+5. Require a current addressed recipient, another sender, both in the roster, a currently authorized sending slot, mutual paths between all members and an exact match between envelope slots, targets and current recipient slots. Authenticate, bound decompression, check the receipt signature and expand the base against the receiver’s verified log. If any record is absent, ask for a full file. Never add a record on the strength of a hint.
+6. Replay every included wire record on a temporary copy, preserving independent local changes. A record already held can be replayed. Reject duplicates within the file, overlaps with the base, missing dependencies, changed order or digest mismatch. Recheck the sending key, recipient slots, authority, paths and unchanged local tip. Commit atomically. On success, the base closure plus the signed list of changes can inform the next hint for that sending slot. Never include unrelated local records in this hint.
+
+Hints can become stale as devices lose data, change or restore backups. Keep them private, bounded and disposable. Ordinary encrypted delivery remains the fallback. Both formats rely on the available graph and cannot detect withheld records or guarantee delivery.
+
 ## Writer pages
 
 This optional format lets a reader follow one person without any path, contact list or relay. Use the v1 JSON, integer, text, key and signature conventions. A page is a closed object of at most 2 MiB of UTF-8 JSON. Its only fields are

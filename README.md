@@ -144,6 +144,25 @@ if (!next.canConverse(remote.members)) throw Error('Check the links for this gro
 
 Commit the staged graph atomically, validating the local tip and both device permissions again. The [302.social session](https://github.com/david-andrew/302.social/blob/main/docs/app/session.js) is a browser example.
 
+For repeat exchanges, [compact encrypted updates](docs/protocol.md#compact-encrypted-updates) can skip history already supplied by every receiving device. This works for groups and keeps independent offline changes. A verified complete update supplies a hint for one sender slot. Keep these hints private and discardable.
+
+```js
+import { historyTips } from './protocol/changes.js'
+import { changesSize, prepareChanges, openChanges } from './protocol/delivery.js'
+
+// Keep hints on the device that checked the file, after committing the merge.
+hints.set(remote.grant ?? remote.sender, historyTips(remote.net))
+const size = changesSize(net, me, members, hints)
+if (size) {
+  const text = await prepareChanges(net, me, members, hints)
+  // On a recipient, stage the result and persist it before exposing it.
+  const update = await openChanges(theirNet, friend, text)
+  // After committing update.next, theirHints.set(update.slot, update.tips).
+}
+```
+
+Offer the full file when `changesSize` returns null or the recipient lacks earlier history. Hints cannot grant a path, identify a person or stand in for a signature.
+
 ## Shared tools
 
 Use [a signed list](docs/protocol.md#shared-lists) for a signup sheet, equipment exchange or directory. People can open the same list from different apps. No remote code loads when a list arrives. This example assumes an existing graph and a local identity with a profile.

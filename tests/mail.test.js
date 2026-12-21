@@ -17,6 +17,8 @@ import {
 } from '../protocol/mail.js'
 import { pack, unpack, merge } from '../protocol/transfer.js'
 import { prepareDelivery, openDelivery, deliveryPrefix } from '../protocol/delivery.js'
+import { changesSize, prepareChanges, openChanges, changesPrefix } from '../protocol/delivery.js'
+import { historyTips, ancestors, sharedHistory, maxTips } from '../protocol/changes.js'
 
 const send = async (net, key, body) => net.ingest(await net.make(key, body), true)
 async function people() {
@@ -204,4 +206,137 @@ test('both sides require every path, and an altered or incomplete delivery leave
   // The pair whose path remains can still exchange their own delivery.
   const pair = await prepareDelivery(net, a, [a.id, b.id])
   assert.equal((await openDelivery(net, b, pair)).net.tip, net.tip)
+})
+
+test('a compact encrypted update keeps independent local work and survives repeated delivery', async () => {
+  const { net, a, b, c, d, device, group, sendText } = await people()
+  const phone = await device(a),
+    tablet = await device(c)
+  for (let i = 0; i < 24; i++)
+    await send(net, a, { type: 'post', text: 'In the archive ' + i, topic: 'News', place: '' })
+  const previous = net.copy()
+  const hints = new Map([b.id, c.id, tablet.grant].map((slot) => [slot, historyTips(previous)]))
+  assert.equal(changesSize(net, phone, group, hints), null)
+  const e = await sendText(phone, group, note)
+  assert.deepEqual(changesSize(net, phone, group, hints), {
+    count: 1,
+    omitted: previous.events.size,
+  })
+  const code = await prepareChanges(net, phone, group, hints)
+  const full = await prepareDelivery(net, phone, group)
+  assert.ok(code.startsWith(changesPrefix))
+  assert.ok(code.length < full.length / 2)
+  for (const text of [note.text, 'In the archive', e.id, a.id, previous.tip])
+    assert.ok(!code.includes(text))
+  for (const who of [b, c, tablet]) {
+    const local = previous.copy()
+    const written = await send(local, who, {
+      type: 'post',
+      topic: 'Mine',
+      place: '',
+      text: 'Created offline',
+    })
+    const prior = local.tip
+    const result = await openChanges(local, who, code)
+    assert.equal(local.tip, prior)
+    assert.equal(result.sender, a.id)
+    assert.equal(result.slot, phone.grant)
+    assert.deepEqual(result.members, group.slice().sort())
+    assert.deepEqual(result.received, [e.id])
+    assert.ok(result.next.events.has(written.id))
+    assert.deepEqual(await openMail(result.next, who, result.next.events.get(e.id)), note)
+    assert.ok(!ancestors(result.next, result.tips).has(written.id))
+    assert.deepEqual(ancestors(result.next, result.tips), new Set(net.events.keys()))
+    const second = await openChanges(result.next, who, code)
+    assert.deepEqual(second.received, [])
+    assert.equal(second.next.tip, result.next.tip)
+  }
+  for (const who of [a, phone, d]) await assert.rejects(openChanges(previous, who, code))
+  await assert.rejects(openChanges(previous, b, full))
+  await assert.rejects(openDelivery(previous, b, deliveryPrefix + code.slice(changesPrefix.length)))
+})
+
+test('one missing base, missing grant or membership change requires a fresh complete exchange', async () => {
+  const { net, a, b, c, device, group, sendText } = await people()
+  const phone = await device(a)
+  const old = net.copy()
+  const tablet = await device(c)
+  const base = net.copy()
+  const shared = historyTips(base)
+  const hints = new Map([
+    [b.id, shared],
+    [c.id, shared],
+  ])
+  await sendText(phone, group, note)
+  assert.equal(changesSize(net, phone, group, hints), null)
+  await assert.rejects(prepareChanges(net, phone, group, hints), /full encrypted/)
+  hints.set(tablet.grant, shared)
+  const update = await prepareChanges(net, phone, group, hints)
+  const other = old.tip
+  await assert.rejects(openChanges(old, b, update), /full encrypted/)
+  assert.equal(old.tip, other)
+  const smaller = new Map(hints)
+  smaller.set(b.id, historyTips(old))
+  assert.deepEqual(changesSize(net, phone, group, smaller), { count: 2, omitted: old.events.size })
+  const retired = base.copy()
+  await send(retired, a, revokeDevice(retired, phone.grant))
+  await assert.rejects(openChanges(retired, b, update))
+  const without = base.copy()
+  await send(without, c, revokeDevice(without, tablet.grant))
+  await assert.rejects(openChanges(without, tablet, update))
+  await assert.rejects(openChanges(without, b, update))
+  const blocked = base.copy()
+  await send(blocked, b, { type: 'cut', to: c.id, block: true })
+  await assert.rejects(openChanges(blocked, b, update))
+  await assert.rejects(prepareChanges(blocked, b, group, hints))
+})
+
+test('a stale receiver never installs a partial update or treats a hint as authority', async () => {
+  const { net, a, b, sendText } = await people()
+  const group = [a.id, b.id]
+  const old = net.copy()
+  await send(net, a, { type: 'post', topic: 'News', place: '', text: 'previous' })
+  const previous = net.copy()
+  const hints = new Map([[b.id, historyTips(net)]])
+  await sendText(a, group, note)
+  const code = await prepareChanges(net, a, group, hints)
+  const prior = old.tip
+  await assert.rejects(openChanges(old, b, code), /full encrypted/)
+  assert.equal(old.tip, prior)
+  const box = JSON.parse(code.slice(changesPrefix.length))
+  box.cipher = (box.cipher[0] === 'X' ? 'Y' : 'X') + box.cipher.slice(1)
+  await assert.rejects(openChanges(previous, b, changesPrefix + JSON.stringify(box)))
+  const updated = await openChanges(previous, b, code)
+  assert.equal(updated.next.tip, net.tip)
+  hints.set(b.id, [b.id])
+  assert.equal(changesSize(net, a, group, hints), null)
+  hints.set(b.id, [...historyTips(net), ...historyTips(net)])
+  assert.equal(changesSize(net, a, group, hints), null)
+})
+
+test('history tips cover only predecessors, converge across order and obey the hint bound', async () => {
+  const { net, a, b, device, sendText, group } = await people()
+  const phone = await device(b)
+  const e = await sendText(phone, group, note)
+  await send(net, a, { type: 'post', topic: 'Hello', text: 'one', place: '' })
+  const all = historyTips(net)
+  assert.deepEqual(historyTips(net, [...net.events.keys()].reverse()), all)
+  assert.deepEqual(ancestors(net, all), new Set(net.events.keys()))
+  const own = ancestors(net, [e.id])
+  assert.ok(own.has(phone.grant))
+  assert.ok(!own.has(net.heads.get(a.id)))
+  assert.ok([...own].every((id) => net.events.get(id).author === b.id))
+  assert.equal(ancestors(net, [e.id, e.id]), null)
+  const hints = new Map([
+    [a.id, all],
+    [b.id, [e.id]],
+  ])
+  assert.deepEqual(sharedHistory(net, [a.id, b.id], hints).omitted, own)
+  assert.equal(sharedHistory(net, [], hints), null)
+  for (let i = 0; i <= maxTips; i++) {
+    const x = await identity()
+    await send(net, x, { type: 'profile', name: 'Test', bio: '', box: x.box })
+  }
+  assert.equal(historyTips(net).length, maxTips)
+  assert.ok(ancestors(net, historyTips(net)).size < net.events.size)
 })

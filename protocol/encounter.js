@@ -12,6 +12,7 @@ import { canSign } from './devices.js'
 import { freshNonce, sealSignal, openSignal } from './live.js'
 import { fingerprint } from './words.js'
 import { merge, unpack, pack } from './transfer.js'
+import { historyTips } from './changes.js'
 import { wireOf } from './network.js'
 
 const lifetime = 5 * 60_000
@@ -308,7 +309,7 @@ export function ceremony(net, me, meeting) {
         const event = await next.ingest(await next.make(me, { type: 'meet', to, epoch }), true)
         both()
         expectedHead = next.heads.get(to)
-        return { next, wire: wireOf(event) }
+        return { next, wire: wireOf(event), receipt: { slot: to, tips: historyTips(remote.net) } }
       }),
     finish: (raw) =>
       exclusive(async () => {
