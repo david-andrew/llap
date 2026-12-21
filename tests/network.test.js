@@ -24,6 +24,42 @@ async function setup(n = 3) {
     await send(i, { type: 'profile', name: 'P' + i, bio: '', box: k.box })
   return { net, keys, ids, send, link, meet }
 }
+test('identity retries only a failed key generation once and keeps the same parameters', async (t) => {
+  const generate = crypto.subtle.generateKey.bind(crypto.subtle)
+  const seen = []
+  const failed = new Set()
+  t.mock.method(crypto.subtle, 'generateKey', async (...args) => {
+    seen.push(args)
+    const [name] = args
+    if (!failed.has(name)) {
+      failed.add(name)
+      throw new DOMException('Interrupted', 'OperationError')
+    }
+    return generate(...args)
+  })
+  const { net, ids } = await setup(1)
+  assert.ok(net.people.has(ids[0]))
+  assert.deepEqual(seen, [
+    ['Ed25519', true, ['sign', 'verify']],
+    ['Ed25519', true, ['sign', 'verify']],
+    ['X25519', true, ['deriveBits']],
+    ['X25519', true, ['deriveBits']],
+  ])
+})
+test('identity surfaces repeated generation failures and unsupported algorithms', async (t) => {
+  let attempts = 0
+  let failure = new DOMException('Interrupted', 'OperationError')
+  t.mock.method(crypto.subtle, 'generateKey', async () => {
+    attempts++
+    throw failure
+  })
+  await assert.rejects(identity(), (e) => e === failure)
+  assert.equal(attempts, 2)
+  attempts = 0
+  failure = new DOMException('Unavailable', 'NotSupportedError')
+  await assert.rejects(identity(), (e) => e === failure)
+  assert.equal(attempts, 1)
+})
 test('canonical signatures bind all fields, history and identities', async () => {
   const { net, keys, ids } = await setup()
   const w = await net.make(keys[0], { type: 'app', namespace: 'example.test', data: 'hi' })

@@ -31,9 +31,19 @@ export async function codeFor(id) {
     .join('')
     .toUpperCase()
 }
+async function generateKeyPair(name, usages) {
+  // WebKit can intermittently reject key generation with OperationError.
+  // Retry only that call, once, before any identity is returned or saved.
+  try {
+    return await crypto.subtle.generateKey(name, true, usages)
+  } catch (error) {
+    if (error?.name !== 'OperationError') throw error
+    return crypto.subtle.generateKey(name, true, usages)
+  }
+}
 export async function identity() {
-  const s = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])
-  const x = await crypto.subtle.generateKey('X25519', true, ['deriveBits'])
+  const s = await generateKeyPair('Ed25519', ['sign', 'verify'])
+  const x = await generateKeyPair('X25519', ['deriveBits'])
   const pack = async (k, fmt) => encode(new Uint8Array(await crypto.subtle.exportKey(fmt, k)))
   return {
     id: await pack(s.publicKey, 'raw'),
