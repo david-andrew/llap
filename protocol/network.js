@@ -4,6 +4,17 @@
 
 import { canon, hash, encode, codeFor, sign, verify } from './events.js'
 import { paths, gateways, invalidate } from './routes.js'
+import {
+  currentDevice,
+  deviceAllowed,
+  DeviceInactive,
+  DeviceConflict,
+  checkDevice,
+  checkControl,
+  applyControl,
+  updateDevice,
+  retire,
+} from './devices.js'
 export { sync } from './history.js'
 export class HistoryConflict extends Error {}
 // A valid statement may have lost its context before two replicas met.
@@ -19,12 +30,16 @@ export class Network {
   }
   events = new Map()
   archived = new Set()
+  withdrawn = new Set()
   forks = new Map();
   *activeEvents() {
     for (const e of this.events.values())
-      if (!this.archived.has(e.id) && !this.forks.has(e.author)) yield e
+      if (!this.archived.has(e.id) && !this.withdrawn.has(e.id) && !this.forks.has(e.author))
+        yield e
   }
   heads = new Map()
+  devices = new Map()
+  choices = new Map()
   people = new Map()
   edges = new Map()
   renewed = new Set()
@@ -42,9 +57,12 @@ export class Network {
     next.checkpoints = [...this.checkpoints]
     next.events = new Map(this.events)
     next.archived = new Set(this.archived)
+    next.withdrawn = new Set(this.withdrawn)
     next.forks = new Map(this.forks)
     next.confirmations = new Map(this.confirmations)
     next.heads = new Map(this.heads)
+    next.devices = new Map(this.devices)
+    next.choices = new Map(this.choices)
     next.people = new Map(this.people)
     next.edges = new Map([...this.edges].map(([id, adj]) => [id, new Set(adj)]))
     next.renewed = new Set(this.renewed)
@@ -125,7 +143,18 @@ export class Network {
       throw new HistoryConflict(
         'This key has conflicting histories. Start a fresh profile and relink in person.',
       )
-    return sign(who, this.heads.get(who.id) ?? null, body, time)
+    let prev = this.heads.get(who.id) ?? null
+    if (who.device) {
+      if (!currentDevice(this, who.id, who.device, who.grant))
+        throw new DeviceInactive('This device no longer has access.')
+      if (!deviceAllowed(body.type)) throw Error('Use your original device for this action.')
+      prev = this.devices.get(who.grant).head
+    }
+    if (body.type === 'vote' || body.type === 'report') {
+      const prior = this.choices.get(pair(who.id, body.type + '/' + (body.to ?? body.parent)))
+      if (time === undefined && prior) time = Math.max(Date.now(), prior.time + 1)
+    }
+    return sign(who, prev, body, time)
   }
   async ingest(input, fresh = false, persist) {
     return this.accept(input, fresh ? 'fresh' : 'strict', persist)
@@ -145,7 +174,24 @@ export class Network {
       const checkpoint = encode(await hash('llap.log.v1\n' + (prior ?? '') + '\n' + event.id))
       if (this.tip !== prior) continue
       let archive = false,
-        fork = false
+        fork = false,
+        disabled = false,
+        conflict = false
+      // A later primary checkpoint may select a branch. Validate the entire
+      // body even on a conflicting branch before retaining a replay record.
+      if (event.v === 2) {
+        try {
+          checkDevice(this, event)
+        } catch (error) {
+          if (
+            mode !== 'replay' ||
+            (!(error instanceof DeviceInactive) && !(error instanceof DeviceConflict))
+          )
+            throw error
+          disabled = true
+          conflict = error instanceof DeviceConflict
+        }
+      }
       try {
         this.validate(event, mode === 'fresh')
       } catch (error) {
@@ -153,20 +199,25 @@ export class Network {
         if (error instanceof Superseded) archive = true
         else if (
           error instanceof HistoryConflict &&
+          event.v === 1 &&
           this.people.has(event.author) &&
           ((event.prev === null && event.body.type === 'profile') ||
-            (event.prev !== null && this.events.get(event.prev)?.author === event.author))
+            (event.prev !== null &&
+              this.events.get(event.prev)?.v === 1 &&
+              this.events.get(event.prev)?.author === event.author))
         ) {
           archive = true
           fork = true
         } else throw error
       }
       persist?.(event)
-      if (archive) {
-        this.archived.add(event.id)
+      if (archive || disabled) {
+        if (disabled) this.withdrawn.add(event.id)
+        if (archive) this.archived.add(event.id)
         this.events.set(event.id, event)
         if (fork) this.quarantine(event)
-        else this.heads.set(event.author, event.id)
+        else if (conflict) retire(this, event.grant, event.grant, 'conflict')
+        else if (!disabled) this.advance(event)
       } else this.apply(event, code)
       this.checkpoints.push(checkpoint)
       return event
@@ -188,9 +239,10 @@ export class Network {
     const { author: a, body: b, time } = e
     if (time > Date.now() + 120000 || (fresh && b.type === 'meet' && time < Date.now() - windowMs))
       throw Error('Check your clock and try again.')
-    if (this.forks.has(a) || (this.heads.get(a) ?? null) !== e.prev)
+    if (e.v === 1 && (this.forks.has(a) || (this.heads.get(a) ?? null) !== e.prev))
       throw new HistoryConflict('This profile changed. Refresh and try again.')
     if (!this.people.has(a) && b.type !== 'profile') throw Error('Create your profile first.')
+    if (b.type === 'device') checkControl(this, e)
     if ('to' in b) {
       if (!this.people.has(b.to) || b.to === a) throw Error('Choose another person with a profile.')
       if (b.type === 'dm' && !this.canMessage(a, b.to))
@@ -211,7 +263,8 @@ export class Network {
           if (
             (ancestor.author !== a && !this.canMessage(a, ancestor.author)) ||
             this.removed.has(ancestor.id) ||
-            this.archived.has(ancestor.id)
+            this.archived.has(ancestor.id) ||
+            this.withdrawn.has(ancestor.id)
           )
             throw new Superseded('This conversation is unavailable.')
           ancestor =
@@ -287,10 +340,55 @@ export class Network {
       }
     }
   }
+  advance(e) {
+    if (e.v === 2) updateDevice(this, { ...this.devices.get(e.grant), head: e.id })
+    else this.heads.set(e.author, e.id)
+  }
+  choice(e) {
+    const b = e.body,
+      target = b.to ?? b.parent
+    const key = pair(e.author, b.type + '/' + target),
+      prior = this.choices.get(key)
+    if (prior && (prior.time > e.time || (prior.time === e.time && prior.id >= e.id))) return
+    this.choices.set(key, e)
+    if (b.type === 'report') {
+      if (b.reason) this.reports.set(pair(e.author, b.to), { ...b, author: e.author })
+      else this.reports.delete(pair(e.author, b.to))
+    } else this.votes.set(pair(e.author, b.parent), b.value)
+  }
+  rebuildDeviceEffects() {
+    invalidate(this)
+    for (const index of [
+      this.votes,
+      this.reports,
+      this.choices,
+      this.removed,
+      this.confirmations,
+      this.meets,
+      this.renewed,
+      this.checked,
+    ])
+      index.clear()
+    for (const adj of this.edges.values()) adj.clear()
+    for (const e of this.activeEvents()) {
+      const b = e.body
+      if (
+        b.type === 'meet' &&
+        !this.blocked(e.author, b.to) &&
+        canon(b.epoch) === canon(this.epoch(e.author, b.to))
+      )
+        this.confirm(e, b.to)
+      if (b.type === 'vote' || b.type === 'report') this.choice(e)
+      if (b.type === 'remove') this.removed.add(b.parent)
+    }
+  }
   apply(e, code) {
     if (['profile', 'cut', 'meet'].includes(e.body.type)) invalidate(this)
     const { author: a, body: b, time } = e
     switch (b.type) {
+      case 'device':
+        applyControl(this, e)
+        break
       case 'profile': {
         const old = this.people.get(a)
         this.people.set(a, { ...b, id: a, code })
@@ -318,11 +416,8 @@ export class Network {
         break
       }
       case 'report':
-        if (b.reason) this.reports.set(pair(a, b.to), { ...b, author: a })
-        else this.reports.delete(pair(a, b.to))
-        break
       case 'vote':
-        this.votes.set(pair(a, b.parent), b.value)
+        this.choice(e)
         break
       case 'remove':
         this.removed.add(b.parent)
@@ -334,7 +429,7 @@ export class Network {
       }
     }
     this.events.set(e.id, e)
-    this.heads.set(a, e.id)
+    this.advance(e)
   }
 }
 export function wireOf({ id: _, ...wire }) {

@@ -26,6 +26,7 @@ export function readRequest(value) {
   return data
 }
 export async function answerRequest(me, value) {
+  if (me.device) throw Error('Use the original device for an account-control proof.')
   const request = readRequest(value)
   const key = await crypto.subtle.importKey('pkcs8', decode(me.signKey), 'Ed25519', false, ['sign'])
   const sig = await crypto.subtle.sign('Ed25519', key, message(request, me.id))

@@ -98,6 +98,10 @@ net.replace(next)
 
 Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
 
+## Keep one identity on multiple devices
+
+A primary signs grants for independent signing and message keys. Each grant has its own stream, so offline posts merge without competing for the profile head. Use [devices.js](protocol/devices.js) and the [protocol rules](docs/protocol.md#additional-signing-devices). Verify device authorization through `net.ingest` or `net.replay` before treating a signed event as part of the network. Revocation affects peers after they receive it. It doesn’t erase copies. Keep the primary private keys on the original device and in a protected recovery backup.
+
 ## Build a discussion around a claim
 
 Use [the consensus extension](protocol/consensus.js) for statements, evidence, counterarguments and ratings of individual points. Every client computes its own view. A rating has no effect on links, reports or account privileges.

@@ -43,11 +43,11 @@ export async function identity() {
   }
 }
 function bytes(data) {
-  return utf('llap.event.v1\n' + canon(data))
+  return utf('llap.event.v' + data.v + '\n' + canon(data))
 }
 export async function sign(who, prev, body, time = Date.now()) {
   const data = checkEvent({
-    v: 1,
+    ...(who.device ? { v: 2, device: who.device, grant: who.grant } : { v: 1 }),
     author: who.id,
     prev,
     time,
@@ -64,9 +64,13 @@ export async function sign(who, prev, body, time = Date.now()) {
 export async function verify(input) {
   const parsed = checkEvent(input, true)
   const { sig, ...data } = parsed
-  const pub = await crypto.subtle.importKey('raw', decode(data.author), 'Ed25519', false, [
-    'verify',
-  ])
+  const pub = await crypto.subtle.importKey(
+    'raw',
+    decode(data.device ?? data.author),
+    'Ed25519',
+    false,
+    ['verify'],
+  )
   if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), bytes(data))))
     throw Error('Signature could not be verified.')
   const id = encode(await hash(canon(parsed)))

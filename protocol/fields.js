@@ -74,6 +74,10 @@ function body(value) {
   const shape = (required, optional) =>
     matches(value, { type: literal(value.type), ...required }, optional)
   switch (value.type) {
+    case 'device':
+      return value.action === 'grant'
+        ? shape({ action: literal('grant'), key: id, box: id })
+        : shape({ action: literal('revoke'), grant: id, keep: id })
     case 'profile':
       return shape({ name: personName, bio: string(240), box: id }, { kind: literal('person') })
     case 'meet':
@@ -109,11 +113,12 @@ function body(value) {
   }
 }
 const fields = { v: literal(1), author: id, prev: (v) => v === null || id(v), time: instant, body }
-const signed = { ...fields, sig: signature }
+const delegated = { ...fields, v: literal(2), device: id, grant: id, prev: id }
 export function checkEvent(input, hasSignature) {
   // Snapshot untrusted data before the first asynchronous operation.
   const data = structuredClone(input)
-  if (!matches(data, hasSignature ? signed : fields))
+  const format = data?.v === 2 ? delegated : fields
+  if (!matches(data, hasSignature ? { ...format, sig: signature } : format))
     throw Error('Check the fields and length of your entry.')
   return data
 }
