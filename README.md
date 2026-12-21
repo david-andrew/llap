@@ -52,6 +52,19 @@ cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 
 The read-only `paths(root)` view supports `size`, `get`, `has`, `keys`, `values`, `entries`, iteration, and `distance(id)` in hops. It is a snapshot. Ask for a fresh view after receiving updates. The implementation keeps a breadth-first predecessor index and materializes a path only when you read one. `net.gateways(root, person)` lists intermediaries individually necessary to reach that person. `net.canConverse(ids)` checks the view from every participant before a group exchange.
 
+## Check the paths behind a concern
+
+`net.concerns(viewer, subject)` gives a distance-weighted view with a cap per first link. Two first links can still meet at one intermediary. Use [review.js](protocol/review.js) to find actual separate routes for a single reason. This [vertex-disjoint paths](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.connectivity.disjoint_paths.node_disjoint_paths.html) calculation uses no external library.
+
+```js
+import { reportPaths, reviewIndex } from './protocol/review.js'
+
+const reports = reviewIndex(net, viewer).get(subject) ?? []
+const { paths, cut, more } = reportPaths(net, viewer, subject, 'Spam')
+```
+
+The default returns up to four paths. If `more` is true, additional routes exist. Otherwise, `cut` lists one minimum set of profiles whose removal would disconnect all those reporters. Never treat that set as a verdict on the people in it. See [reporting policy](docs/protocol.md#separate-paths-to-reporters).
+
 ## Read one writer outside the graph
 
 An individual can publish a signed JSON file on any static host. Pick specific current posts on the original device. Each new file replaces the previous edition. Pass an empty list to publish just a name and bio.

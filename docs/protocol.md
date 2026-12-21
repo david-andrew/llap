@@ -149,6 +149,14 @@ To assess a report, remove the subject and search again. Include only reporters 
 
 Remove one intermediary at a time to identify accounts on every path to a subject. Ask about fragile links and offer rechecks. The social client suggests a check after 90 days. No expiry, automatic guilt or transitive punishment follows. A forged accusation can itself be abuse.
 
+### Separate paths to reporters
+
+For a second measure, group current reports by subject and reason. Require the subject to be in the viewer’s network. Exclude the viewer’s own report. Remove the subject, frozen keys and profiles blocked in either direction relative to the viewer. Count paths to distinct remaining reporters with no shared vertex except the viewer. This measures routing options. The reporters can still be wrong, colluding or controlled by one person.
+
+Use a unit-capacity edge between the entry and exit of every remaining vertex except the viewer. Give ordinary adjacency arcs capacity greater than the reporting limit. Start at the viewer’s exit. Stop at each reporter’s exit and connect it to a common sink. A path through another reporter can be shortened to end at that reporter. Find a maximum flow by augmenting along residual paths, allowing previous choices to change. The reference stops after finding one more route than requested. If the result is truncated, give a lower bound and omit the cut. Otherwise, the vertices with reachable entry but unreachable exit in the final residual graph form a minimum set whose removal separates the viewer from all these reporters. Other valid minimum sets can exist.
+
+The routes show how the viewer could reach separate reporters. A shared intermediary is a dependency worth checking in person. Reports never change graph membership, and connectivity alone cannot establish independent testimony. Optional display preferences are private to each reader.
+
 ## Consensus extension
 
 Consensus describes agreement visible from one profile. It never establishes truth, grants a capability, or imposes a penalty. A client can ignore this entire extension. A conforming participant uses signed `app` events with namespace `llap.consensus.v1` and a JSON object in data. Apply the same unambiguous parsing and length rules as for other records. Ignore unknown and invalid shapes. The entire serialized data string must fit 4,096 UTF-16 code units.
