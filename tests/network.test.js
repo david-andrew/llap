@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { identity, verify, encrypt, decrypt, sign, codeFor } from '../protocol/events.js'

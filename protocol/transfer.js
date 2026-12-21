@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 import { matches, literal, id, signature } from './fields.js'
 import { maxBundleBytes, maxBatch, parseJson, readBounded, utf } from './codec.js'
 import { canon, decode, encode } from './events.js'

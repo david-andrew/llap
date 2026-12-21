@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 import { canon, hash, encode, codeFor, sign, verify } from './events.js'
 export { sync } from './history.js'
 export class HistoryConflict extends Error {}

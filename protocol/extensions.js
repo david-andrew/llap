@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 /** Applications register their own parser. Incoming data never supplies code. */
 export function extension(namespace, parse) {
   if (!/^[a-z][a-z0-9.-]{1,79}$/.test(namespace)) throw Error('Invalid extension namespace.')

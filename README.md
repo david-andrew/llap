@@ -95,3 +95,9 @@ net.replace(next)
 ```
 
 Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
+
+## Licensing
+
+* **CC0-1.0** covers the protocol specifications and public test vectors in `docs/`. To the extent possible under law, David Samson has waived copyright and related or neighboring rights in those materials under the [CC0 dedication and fallback license](docs/CC0-1.0.txt).
+* **MPL-2.0** covers the original reference software, tests, examples and repository material outside those specifications and vectors. See the [Mozilla Public License 2.0](LICENSE). Keep the file-level notices when distributing covered code.
+* Implementations written independently from the specification can choose their own software license. These licenses cover the project’s own materials. Third-party material, people’s profiles and their messages retain their respective rights.

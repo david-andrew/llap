@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 // Shared, closed record shapes. Only data fields declared here can be signed.
 export const isRecord = (value) =>
   value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype

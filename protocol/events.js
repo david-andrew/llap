@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 import { utf } from './codec.js'
 import { checkEvent, id as validID, encode, decode } from './fields.js'
 export { utf } from './codec.js'

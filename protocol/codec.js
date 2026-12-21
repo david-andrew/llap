@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
 // Relay input, files and QR packets use the same bounded, unambiguous JSON profile.
 export const maxWireBytes = 500 * 1024
 export const maxPageBytes = 1_600_000
