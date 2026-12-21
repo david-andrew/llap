@@ -121,6 +121,14 @@ After connection confirmation, each packet starts with one text frame containing
 * `events` is a JSON array of up to 25,000 signed wire records within 24 MiB. Replay against a copy, validating each record and its dependencies. Commit atomically. Duplicates are harmless. Never assume a peer's log is complete.
 * `private` carries an encrypted private device update. Only accept it between different active devices of the same profile. Applications may define other types for mutually supported features.
 
+### Calls
+
+A call is temporary. Send control packets as JSON in the `call` frame type, capped at 2,048 UTF-8 bytes. Never put them in public history. The transport authenticates only its immediate peer. Do not relay a join under someone else’s name.
+
+* The host chooses an exact device for each of two to eight distinct profiles including its own slot. Sort slots in ascending ASCII order. Require all slots active and every profile to have a current path to every other. The invitation is `{v:1,kind:"invite",id,host,slots,nonce,video}`. Host is the sending slot. Nonce is a fresh random 32-byte base64url value. Video is a boolean indicating the requested mode. ID is base64url of SHA-256 over UTF-8 of `llap.call.v1`, LF and canonical `{host,slots,nonce,video}`. Show participants before accepting. Ignore duplicate invitations and expire unanswered calls.
+* After a local user accepts, send `{v:1,kind:"join",id,mic,video}` to the other participants over one authenticated channel per pair. The booleans describe the local microphone and camera. A host replies with its own join on acceptance. An invitee can answer with voice alone. A peer that received a join before accepting may ignore it. Respond to a first valid join even if a join was already sent. Never treat another person’s message as consent on behalf of the user.
+* Attach local media to an endpoint only after local consent and a direct join from that exact endpoint for that call ID. Use the same schema with kind `state` for changes to mic or video flags. This status carries no permission. A participant declining or leaving sends `{v:1,kind:"decline",id}` or `{v:1,kind:"leave",id}`. Stop media on departure, loss of authorization, lock or channel failure. A change of audience requires a fresh invitation.
+
 ## View and reporting policy
 
 Run breadth-first search from the viewer, excluding anyone who blocks them or whom they block. A mutual edge counts once. A DM is admitted only when both searches succeed. A client must also filter old conversations against the current view. Copies already delivered are beyond recall.

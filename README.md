@@ -102,6 +102,8 @@ Imports carry the public history only. Signing keys stay on the device. Send an 
 
 Use [rendezvous.js](protocol/rendezvous.js) with an explicitly selected room service to connect two known devices. [live.js](protocol/live.js) authenticates the signed negotiation against each local graph. [channel.js](protocol/channel.js) frames bounded messages and reconciles missing signed events. The transport requires a browser with WebRTC support. See the [wire format, room commands and privacy limits](docs/protocol.md#optional-live-transport). An application must decide what to share, request consent and end connections when authorization changes.
 
+The [call controls](protocol/call.js) validate a temporary invitation for an exact roster of devices. Use them only over authenticated live channels. Media stays on the peer connections. Check current links and obtain local consent before turning on the microphone or camera. See the [call sequence](docs/protocol.md#calls).
+
 ## Keep one identity on multiple devices
 
 Use [pairing.js](protocol/pairing.js) to [pair two devices](docs/protocol.md#pair-a-new-device) and exchange encrypted updates. Show the words on both screens before granting access and again before accepting an approval. A private update can include selected application data. Keep passphrases and long-term private keys on the device that created them.
