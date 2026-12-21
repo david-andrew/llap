@@ -73,6 +73,28 @@ To assess a report, remove the subject and search again. Include only reporters 
 
 Remove one intermediary at a time to identify accounts on every path to a subject. Ask about fragile links and offer rechecks. The social client suggests a check after 90 days. No expiry, automatic guilt or transitive punishment follows. A forged accusation can itself be abuse.
 
+## Consensus extension
+
+Consensus describes agreement visible from one profile. It never establishes truth, grants a capability, or imposes a penalty. A client can ignore this entire extension. A conforming participant uses signed `app` events with namespace `llap.consensus.v1` and a JSON object in data. Apply the same unambiguous parsing and length rules as for other records. Ignore unknown and invalid shapes. The entire serialized data string must fit 4,096 UTF-16 code units.
+
+| type | Other fields | Meaning |
+| --- | --- | --- |
+| claim | text, optional source and target | Standalone proposition or one tied to an event |
+| point | parent, relation, text, optional source | A child of a claim, criterion, current report or another point. The relation is support, challenge, alternative or steelman |
+| axis | target, text (1–120) | One criterion to evaluate independently, such as preserving the speaker's tone |
+| stance | point, position, revision | Position is agree, unsure, disagree or null to withdraw. Revision is a positive safe integer |
+| withdraw | point | The author withdraws the text of a claim, point or axis. Children remain readable. Use a report withdrawal for a report |
+
+Text is 1–1,400 units unless a narrower range is specified. A source is a citation of 1–400 units. Treat both as plain text. An ID in parent, point or target references the full signed event. A target may be a post, reply or other application's event. Check its availability and ancestry. The application must also apply its own policy to that object, including withdrawals. Root each current report at the report event ID, outside general claim lists. A replaced or withdrawn report retires that review tree. Never treat an agreement with a report as another report.
+
+Build the tree from active events with mutual paths to the viewer. Respect local hides and mutes. Resolve by ID across arrival orders. A child or response needs current mutual reachability to its parent or assessed point and to the root author. Ignore detached points. For each point and signing profile use the greatest revision, breaking ties by greatest ASCII event ID. A change increments that profile's previous revision, starting at one. Ignore self-assessments by a point's author. For an axis, exclude the target author instead. Retain later withdrawals. A retracted point has no current tally. Never roll a child's rating into its parent. The strength of a counterargument and the truth of the original proposition are separate judgments.
+
+### Interpreting agreement
+
+Show raw counts by position, including uncertainty and the viewer. Omit the viewer from the weighted result. As in reporting, remove a report's subject from path searches throughout that review tree. Count responses with no remaining route in the raw breakdown only. Give the closest respondents at one hop weight 1 and halve the weight for each additional hop. Use the deterministic first link from the shortest path. For each first link take the maximum weight for each of the three positions separately. If these maxima are A, U, D, distribute a total of max(A,U,D) in proportion to A, U, D. Sum across first links. Agreement is the fraction of total distributed weight assigned to agree, including uncertainty in the denominator. Show no percentage when the denominator is zero. Show the number of contributing first links with every percentage.
+
+For example, four people two hops away through one friend agree and one direct contact disagrees. The agreeing group together has weight 0.5 and the direct contact has weight 1. The raw count is 4 to 1 and weighted agreement is one third. Distance and first links are design choices. People may share a source, coordinate responses or know less than someone further away. Silence adds no evidence. Always offer the competing arguments and an explanation of what counted. Beware of confirmation bias when choosing local display filters.
+
 ## Message protection
 
 Apply X25519 using the sender and receiver message keys. Derive an AES-256-GCM key with HKDF-SHA-256, 32 zero salt bytes and UTF-8 info `llap.dm.v1/AUTHOR/RECIPIENT` with the two literal IDs substituted. Use a fresh random 12-byte IV, UTF-8 plaintext, no extra authenticated data, and append the 16-byte tag to the ciphertext. Sign the enclosing event as usual. Browser and Node use Web Crypto. See [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032) and [AES-GCM parameters](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams).

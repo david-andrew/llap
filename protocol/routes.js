@@ -10,6 +10,7 @@ export function invalidate(net) {
 }
 function breadthFirst(net, root, omit) {
   const parent = new Map(),
+    first = new Map(),
     distance = new Map()
   if (net.people.has(root) && root !== omit && !net.forks.has(root)) {
     parent.set(root, null)
@@ -19,6 +20,7 @@ function breadthFirst(net, root, omit) {
     for (const peer of [...net.edges.get(id)].sort()) {
       if (parent.has(peer) || peer === omit || net.blocked(root, peer)) continue
       parent.set(peer, id)
+      first.set(peer, id === root ? peer : first.get(id))
       distance.set(peer, distance.get(id) + 1)
     }
   }
@@ -27,6 +29,7 @@ function breadthFirst(net, root, omit) {
     has: (id) => parent.has(id),
     keys: () => parent.keys(),
     distance: (id) => distance.get(id),
+    firstHop: (id) => first.get(id),
     get(id) {
       if (!parent.has(id)) return
       const path = []

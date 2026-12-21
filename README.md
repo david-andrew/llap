@@ -98,6 +98,25 @@ net.replace(next)
 
 Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
 
+## Build a discussion around a claim
+
+Use [the consensus extension](protocol/consensus.js) for statements, evidence, counterarguments and ratings of individual points. Every client computes its own view. A rating has no effect on links, reports or account privileges.
+
+```js
+import { consensus, discussions, response } from './protocol/consensus.js'
+
+const body = consensus.event({ type: 'claim', text: 'The reading room closes at six.' })
+// Sign and publish this body like any other application record.
+const view = discussions(net, myPublicKey)
+for (const point of view.roots) {
+  const { raw, agreement, branches } = view.summary(point)
+  console.log(point.value.text, raw, agreement, branches)
+  // To respond to another person's point, sign response(point, myPublicKey, 'unsure').
+}
+```
+
+Read [how the tally works](docs/protocol.md#interpreting-agreement). The same API can attach independent criteria to someone else's translation or open a review of an active report.
+
 ## Read words aloud
 
 Use `meetingFingerprint(a, b, net.epoch(a, b))` from [words.js](protocol/words.js) once both profiles have been exchanged. Display `displayWords(print, wordList(text))` with the [same language](words/) on both devices, or `print.hex` as a fallback. Both participants can compare the words in order. These words are public. They do not authorize actions or recover keys. See [the specification](docs/protocol.md#human-readable-comparison) and [example](docs/comparison.json).
