@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+#include "llap.h"
+#include <inttypes.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct llap_challenge {
+    char request[384];
+    uint64_t expires;
+    atomic_bool used;
+};
+
+static bool lower(char c) { return c >= 'a' && c <= 'z'; }
+static bool digit(char c) { return c >= '0' && c <= '9'; }
+
+/* A narrow configured subset of HTTPS origins with no JSON escapes.
+ * Handle the loopback test address explicitly. Avoid IPv4 shorthand. */
+static bool valid_origin(const char *origin) {
+    if (!origin || strncmp(origin, "https://", 8) != 0 || strlen(origin) > 240)
+        return false;
+    const char *host = origin + 8;
+    const char *end = host + strcspn(host, ":");
+    if (*end) {
+        uint32_t port = 0;
+        if (!end[1] || end[1] == '0')
+            return false;
+        for (const char *p = end + 1; *p; p++) {
+            if (!digit(*p))
+                return false;
+            port = port * 10 + (unsigned)(*p - '0');
+            if (port > 65535)
+                return false;
+        }
+        if (port == 443)
+            return false;
+    }
+    if (end - host == 9 && !memcmp(host, "127.0.0.1", 9))
+        return true;
+    const char *label = host;
+    for (const char *p = host; p <= end; p++) {
+        if (p == end || *p == '.') {
+            if (p == label || p - label > 63 || *label == '-' || p[-1] == '-')
+                return false;
+            if (p == end)
+                return lower(*label);
+            label = p + 1;
+        } else if (!lower(*p) && !digit(*p) && *p != '-')
+            return false;
+    }
+    return false;
+}
+
+enum { SIG_LENGTH = 86, BASE64_LIMIT = 88 };
+
+/* Only the fixed LLAP lengths for IDs, nonces and signatures. */
+static int encode(const unsigned char *bytes, int n, char text[BASE64_LIMIT + 1]) {
+    if (n != 32 && n != 64)
+        return 0;
+    unsigned char padded[BASE64_LIMIT + 1];
+    int full = EVP_EncodeBlock(padded, bytes, n);
+    if (full != 4 * ((n + 2) / 3))
+        return 0;
+    int size = (n * 4 + 2) / 3;
+    for (int i = 0; i < size; i++) {
+        char c = (char)padded[i];
+        text[i] = c == '+' ? '-' : c == '/' ? '_' : c;
+    }
+    text[size] = '\0';
+    return size;
+}
+
+static bool decode(const char *s, int n, unsigned char *bytes) {
+    if (n != 32 && n != 64)
+        return false;
+    int length = (n * 4 + 2) / 3;
+    int full = 4 * ((n + 2) / 3);
+    unsigned char padded[BASE64_LIMIT], data[BASE64_LIMIT / 4 * 3];
+    memset(padded, '=', sizeof padded);
+    for (int i = 0; i < length; i++) {
+        char c = s[i];
+        if (!lower(c) && !(c >= 'A' && c <= 'Z') && !digit(c) && c != '-' && c != '_')
+            return false;
+        padded[i] = (unsigned char)(c == '-' ? '+' : c == '_' ? '/' : c);
+    }
+    if (EVP_DecodeBlock(data, padded, full) != full / 4 * 3)
+        return false;
+    char exact[BASE64_LIMIT + 1];
+    if (encode(data, n, exact) != length || memcmp(exact, s, (size_t)length))
+        return false;
+    memcpy(bytes, data, (size_t)n);
+    return true;
+}
+
+llap_challenge *llap_begin(const char *origin, uint64_t now) {
+    if (!valid_origin(origin) || now > UINT64_C(9007199254740991) - 300000)
+        return NULL;
+    unsigned char bytes[32];
+    char nonce[BASE64_LIMIT + 1];
+    if (RAND_bytes(bytes, sizeof bytes) != 1 || encode(bytes, 32, nonce) != LLAP_ID_LENGTH)
+        return NULL;
+    llap_challenge *check = malloc(sizeof *check);
+    if (!check)
+        return NULL;
+    atomic_init(&check->used, false);
+    check->expires = now + 300000;
+    int n = snprintf(check->request, sizeof check->request,
+                     "{\"nonce\":\"%s\",\"origin\":\"%s\",\"until\":%" PRIu64 ",\"v\":1}",
+                     nonce, origin, check->expires);
+    if (n < 0 || (size_t)n >= sizeof check->request) {
+        free(check);
+        return NULL;
+    }
+    return check;
+}
+
+const char *llap_request(const llap_challenge *check) { return check ? check->request : NULL; }
+
+void llap_free(llap_challenge *check) { free(check); }
+
+static bool authentic(const unsigned char key[32], const unsigned char signature[64],
+                      const unsigned char *message, size_t size) {
+    EVP_PKEY *pub = EVP_PKEY_new_raw_public_key_ex(NULL, "ED25519", NULL, key, 32);
+    if (!pub)
+        return false;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    bool valid = ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pub) == 1 &&
+                 EVP_DigestVerify(ctx, signature, 64, message, size) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(pub);
+    return valid;
+}
+
+/* The canonical proof has exactly two variable fields of known width.
+ * Match every other byte against the request saved in this session. */
+int llap_verify(llap_challenge *check, const char *proof, size_t length, uint64_t now,
+                char id[LLAP_ID_LENGTH + 1]) {
+    if (id)
+        id[0] = '\0';
+    if (!check || atomic_exchange(&check->used, true) || !proof || !id ||
+        length > LLAP_PROOF_LIMIT || now >= check->expires || check->expires - now > 360000)
+        return 0;
+    static const char lead[] = "{\"id\":\"";
+    static const char middle[] = "\",\"request\":";
+    static const char tail[] = ",\"sig\":\"";
+    static const char close[] = "\"}";
+    size_t request_size = strlen(check->request);
+    size_t end_id = sizeof lead - 1 + LLAP_ID_LENGTH;
+    size_t start_request = end_id + sizeof middle - 1;
+    size_t end_request = start_request + request_size;
+    size_t start_sig = end_request + sizeof tail - 1;
+    size_t end_sig = start_sig + SIG_LENGTH;
+    if (length != end_sig + sizeof close - 1 || memcmp(proof, lead, sizeof lead - 1) ||
+        memcmp(proof + end_id, middle, sizeof middle - 1) ||
+        memcmp(proof + start_request, check->request, request_size) ||
+        memcmp(proof + end_request, tail, sizeof tail - 1) ||
+        memcmp(proof + end_sig, close, sizeof close - 1))
+        return 0;
+    const char *key = proof + (sizeof lead - 1);
+    unsigned char pub[32], sig[64];
+    if (!decode(key, 32, pub) || !decode(proof + start_sig, 64, sig))
+        return 0;
+
+    static const char prefix[] = "llap.membership.v1\n";
+    unsigned char message[sizeof prefix + LLAP_PROOF_LIMIT];
+    memcpy(message, prefix, sizeof prefix - 1);
+    memcpy(message + sizeof prefix - 1, proof, end_request);
+    message[sizeof prefix - 1 + end_request] = '}';
+    if (!authentic(pub, sig, message, sizeof prefix + end_request))
+        return 0;
+    memcpy(id, key, LLAP_ID_LENGTH);
+    id[LLAP_ID_LENGTH] = '\0';
+    return 1;
+}
+
+static bool valid_id(const char *id) {
+    unsigned char bytes[32];
+    return id && strlen(id) == LLAP_ID_LENGTH && decode(id, 32, bytes);
+}
+
+static int compare(const char *text, llap_comparison *out) {
+    unsigned char hash[EVP_MAX_MD_SIZE];
+    unsigned int size;
+    if (!out || EVP_Digest(text, strlen(text), hash, &size, EVP_sha256(), NULL) != 1 ||
+        size != 32)
+        return 0;
+    static const char hex[] = "0123456789ABCDEF";
+    for (int i = 0; i < 10; i++) {
+        out->hex[i * 2] = hex[hash[i] >> 4];
+        out->hex[i * 2 + 1] = hex[hash[i] & 15];
+    }
+    out->hex[20] = '\0';
+    /* The first 88 bits are eight unsigned 11-bit dictionary positions. */
+    uint32_t value = 0;
+    unsigned int bits = 0, pos = 0;
+    for (int i = 0; i < 11; i++) {
+        value = (value << 8) | hash[i];
+        bits += 8;
+        if (bits >= 11) {
+            bits -= 11;
+            out->positions[pos++] = (uint16_t)((value >> bits) & 2047);
+        }
+    }
+    return 1;
+}
+
+int llap_profile(const char *id, llap_comparison *out) {
+    if (!valid_id(id))
+        return 0;
+    char payload[80];
+    int size = snprintf(payload, sizeof payload, "llap.meet.v1/%s", id);
+    return size > 0 && (size_t)size < sizeof payload && compare(payload, out);
+}
+
+static void order(const char **a, const char **b) {
+    if (strcmp(*a, *b) > 0) {
+        const char *tmp = *a;
+        *a = *b;
+        *b = tmp;
+    }
+}
+
+int llap_meeting(const char *a, const char *b, const char *const *epoch, size_t count,
+                 llap_comparison *out) {
+    if (!valid_id(a) || !valid_id(b) || !strcmp(a, b) || count > 2 || (count && !epoch))
+        return 0;
+    for (size_t i = 0; i < count; i++)
+        if (!valid_id(epoch[i]))
+            return 0;
+    order(&a, &b);
+    char cuts[100] = "";
+    int n = 0;
+    if (count == 1)
+        n = snprintf(cuts, sizeof cuts, "\"%s\"", epoch[0]);
+    if (count == 2) {
+        const char *first = epoch[0], *second = epoch[1];
+        order(&first, &second);
+        n = snprintf(cuts, sizeof cuts, "\"%s\",\"%s\"", first, second);
+    }
+    if (n < 0 || (size_t)n >= sizeof cuts)
+        return 0;
+    char payload[256];
+    int size =
+        snprintf(payload, sizeof payload,
+                 "llap.compare.v1\n{\"epoch\":[%s],\"keys\":[\"%s\",\"%s\"]}", cuts, a, b);
+    return size > 0 && (size_t)size < sizeof payload && compare(payload, out);
+}
+
+int llap_device(const char *owner, const char *slot, const char *key, const char *box,
+                llap_comparison *out) {
+    if (!valid_id(owner) || !valid_id(slot) || !valid_id(key) || !valid_id(box) ||
+        (!strcmp(owner, slot) != !strcmp(owner, key)))
+        return 0;
+    char payload[256];
+    int size = snprintf(payload, sizeof payload,
+                        "llap.device.compare.v1\n{\"box\":\"%s\",\"key\":\"%s\",\"owner\":\"%"
+                        "s\",\"slot\":\"%s\"}",
+                        box, key, owner, slot);
+    return size > 0 && (size_t)size < sizeof payload && compare(payload, out);
+}

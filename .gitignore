@@ -14,3 +14,5 @@ playwright-report/
 test-results/
 
 __dewycache__/
+/llap-check
+/llap-check.exe
