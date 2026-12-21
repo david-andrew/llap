@@ -128,6 +128,24 @@ History bytes count the UTF-8 text of stored signed records. Leave extra room fo
 
 The programmatic equivalent is `relay(file, {maxRecords, maxHistoryBytes})`. The optional report counters reset on restart, while stored record counts and bytes are reconstructed. See the [relay format](docs/protocol.md#transport).
 
+### How a busy host protects chat
+
+Every five seconds the service checks available memory, JavaScript heap use, disk space for the database, CPU, event loop delays and active requests. Optionally set `MEMORY_MIB` to a positive whole number to give the process a **soft** resident memory budget. Use OS limits separately if needed. No probe can guarantee a particular peak or keep a sleeping machine online.
+
+| Level | What changes for members |
+| --- | --- |
+| normal | History pages target 256 KiB and at most 100 events. A single valid larger record can travel on its own. |
+| busy | Older history arrives in smaller pages with short pauses. The latest few updates can still come through immediately. |
+| light | New invitations, file uploads, posts with images and records over 32 KiB pause. Existing members can still read files. |
+| chat | Small messages, profile and meeting records, reports and safety changes have priority. New posts and replies wait. |
+| safety | Only cuts and blocks, device revocation, content removal and report withdrawal can be saved, subject to the remaining space. New signups wait without spending their invitation. |
+
+The policy reacts to two consecutive bad readings, or immediately to low disk or critical memory. Disk thresholds are 512, 256, 64 and 16 MiB available to the service. Memory thresholds are 96, 64 and 32 MiB available to the process, or 80%, 90% and 100% of the optional resident budget. See [pressure.js](protocol/pressure.js) for all thresholds. Most restrictions ease one level per six better readings. Three consecutive storage failures protect the next 30 seconds for safety changes. An occasional failed write still requires the sender to check for a receipt. History restrictions persist while the history remains full.
+
+The relay keeps at most 15 daily aggregate history observations. After three days it can estimate when ordinary history space may run out, if that is within 30 days. It uses local measurements, never signers' clocks. Treat a forecast as a reason to review the trend. It cannot predict sudden growth. Approaching 90%, 95% and 100% of ordinary history triggers paced downloads, smaller writes and safety-only writes respectively. Keep backups and plan with your group well in advance.
+
+Use `access.service` and the optional third callback of `access.watch(changed, paused, serviceChanged)` to show [service status](docs/protocol.md#service-status-and-help). The original organizer device can volunteer with `access.setContact(true)`, withdraw with `access.setContact(false)`, or acknowledge an issue with `access.acknowledge(access.service.incident)` after review. Members see a coarse reason and any volunteered profile. Detailed hardware measurements remain local. Keep the operator's logs private.
+
 ### Try the workload on a spare machine
 
 Run `node examples/profile-relay.mjs 7 3` for a week with three people, or `COMPACT=1 node examples/profile-relay.mjs 180 8` for six months with eight. The first number can be 0–180 days, the second 3–8 people. Use a private temporary directory with room for the database and journal. This [local example](examples/profile-relay.mjs) generates disposable signed conversations, starts a separate process on loopback, opens all live connections, checks every page boundary as everyone catches up, reads the last file and verifies a new message receipt. It removes the temporary directory on normal exit.

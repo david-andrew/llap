@@ -25,9 +25,11 @@ export function relaySettings(env) {
   if (env.MEDIA_DAYS !== undefined)
     options.mediaDays = positiveLimit(Number(env.MEDIA_DAYS), 'MEDIA_DAYS')
   if (env.PUSH_CONTACT !== undefined) options.pushContact = env.PUSH_CONTACT
+  if (env.MEMORY_MIB !== undefined)
+    options.memoryMiB = positiveLimit(Number(env.MEMORY_MIB), 'MEMORY_MIB')
   return options
 }
-const safety = (body) =>
+export const safety = (body) =>
   body.type === 'cut' ||
   body.type === 'remove' ||
   (body.type === 'report' && body.reason === null) ||

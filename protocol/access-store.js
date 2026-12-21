@@ -54,6 +54,14 @@ export function accessStore(db, net, origin) {
   const assign = db.prepare('INSERT INTO admissions(owner,host,active,receipt) VALUES(?,?,1,?)')
   const disable = db.prepare('UPDATE admissions SET active=0 WHERE owner=? AND active=1')
   const cancel = db.prepare('DELETE FROM invitations WHERE issuer=?')
+  // One organizer can volunteer to be named in status reports to members.
+  // Never infer that the first profile is the computer owner.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS relay_contact(slot INTEGER PRIMARY KEY CHECK(slot=1), owner TEXT NOT NULL REFERENCES admissions(owner))',
+  )
+  const getContact = db.prepare('SELECT owner FROM relay_contact WHERE slot=1')
+  const listContact = db.prepare('INSERT OR REPLACE INTO relay_contact VALUES(1,?)')
+  const clearContact = db.prepare('DELETE FROM relay_contact WHERE owner=?')
   const questions = new Map()
   const sessions = new Map()
   function validKey(owner, grant) {
@@ -81,6 +89,7 @@ export function accessStore(db, net, origin) {
     try {
       const { changes } = disable.run(owner)
       cancel.run(owner)
+      clearContact.run(owner)
       if (
         db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='push_devices'").get()
       )
@@ -99,7 +108,7 @@ export function accessStore(db, net, origin) {
     questions.set(value.nonce, value)
     return value
   }
-  function register(owner, code) {
+  function register(owner, code, beforeAdmission) {
     // Claim and membership are one transaction. Reopening after a lost
     // response works for this key without consuming a second invitation.
     db.exec('BEGIN IMMEDIATE')
@@ -108,6 +117,7 @@ export function accessStore(db, net, origin) {
       if (!current) {
         const slot = claim.get(digest(code), Date.now())
         if (!slot || (slot.issuer !== null && !organizer(slot.issuer))) throw denied()
+        beforeAdmission?.()
         assign.run(owner, slot.host, digest(code))
       } else if (!current.active || current.receipt !== digest(code)) throw denied()
       db.exec('COMMIT')
@@ -116,7 +126,7 @@ export function accessStore(db, net, origin) {
       throw error
     }
   }
-  async function login(body) {
+  async function login(body, beforeAdmission) {
     const nonce = body?.request?.nonce
     const value = questions.get(nonce)
     if (!value) throw denied()
@@ -127,7 +137,7 @@ export function accessStore(db, net, origin) {
     await checkRelayAnswer(body, value, key)
     if (validKey(owner, grant) !== key) throw denied()
     trim(sessions, 1024)
-    if (code) register(owner, code)
+    if (code) register(owner, code, beforeAdmission)
     const member = admitted.get(owner)
     if (!member?.active) throw denied()
     const token = random()
@@ -156,5 +166,35 @@ export function accessStore(db, net, origin) {
     if (!valid(session) || session.grant !== null || !matches(body, {})) throw denied()
     return issue({ issuer: session.owner })
   }
-  return { challenge, login, valid, enrolled, authorize, permits, invite, issue, revoke }
+  function contact() {
+    const owner = getContact.get()?.owner
+    return owner && organizer(owner) ? owner : null
+  }
+  function help(session, body, acknowledge) {
+    if (!valid(session) || session.grant !== null || !organizer(session.owner)) throw denied()
+    if (matches(body, { seen: (v) => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v) })) {
+      if (contact() !== session.owner) throw denied()
+      return acknowledge(body.seen)
+    }
+    if (!matches(body, { listed: (v) => typeof v === 'boolean' })) throw denied()
+    if (body.listed) {
+      const current = contact()
+      if (current && current !== session.owner) throw denied()
+      listContact.run(session.owner)
+    } else clearContact.run(session.owner)
+    return { contact: contact() }
+  }
+  return {
+    challenge,
+    login,
+    valid,
+    enrolled,
+    authorize,
+    permits,
+    invite,
+    issue,
+    revoke,
+    contact,
+    help,
+  }
 }

@@ -5,6 +5,7 @@
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
+import { setTimeout as wait } from 'node:timers/promises'
 import { resolve } from 'node:path'
 import { Network, sync, HistoryConflict } from './network.js'
 import { parseJson, maxWireBytes } from './codec.js'
@@ -15,6 +16,7 @@ import { accessStore } from './access-store.js'
 import { alertStore } from './alert-store.js'
 import { mediaStore, MediaLimit, readUpload } from './media-store.js'
 import { relayPages, StoredHistoryError } from './relay-pages.js'
+import { pressure, RelayBusy } from './pressure.js'
 import {
   HistoryLimit,
   historyBudget,
@@ -62,8 +64,34 @@ export async function relay(file, options) {
     imported = 0,
     peakSubscribers = 0,
     peakInFlight = 0,
+    readers = 0,
+    bulk = 0,
+    peakReaders = 0,
+    closed = false,
     inFlight = 0
   const startedAt = Date.now()
+  let health
+  const usage = () => ({
+    records: net.events.size,
+    ...budget.stats(net.events.size),
+    subscribers: listeners.size,
+    inFlight,
+    readers,
+    contact: access?.contact(),
+  })
+  try {
+    health = pressure(db, file, options, usage, (text) => {
+      if (!access) return
+      for (const [client, session] of listeners) {
+        if (!access.valid(session) || !client.write(': llap-service ' + text + '\n\n')) client.end()
+      }
+    })
+  } catch (error) {
+    media?.close()
+    alerts?.close()
+    db.close()
+    throw error
+  }
   function stats() {
     return {
       startedAt,
@@ -71,12 +99,15 @@ export async function relay(file, options) {
       events: net.events.size,
       ...budget.stats(net.events.size),
       ...pages.stats(),
+      ...health.stats(),
       ...media?.stats(),
       ...alerts?.stats(),
       subscribers: listeners.size,
       peakSubscribers,
       maxSubscribers,
       peakInFlight,
+      readers,
+      peakReaders,
       maxSubmissions,
       submitted,
       rejected,
@@ -89,6 +120,7 @@ export async function relay(file, options) {
     }
   }
   function notice() {
+    health.update()
     for (const [client, session] of listeners)
       if ((access && !access.valid(session)) || !client.write('data: ' + net.events.size + '\n\n'))
         client.end()
@@ -119,7 +151,20 @@ export async function relay(file, options) {
     }
     return ++bucket.count <= 90
   }
-  function browse(params, send) {
+  // Count responses until the transport releases them, including a slow
+  // reader that has not drained the socket. Keep room for a current view.
+  function reserveRead(res, background) {
+    if (readers >= 16 || (background && bulk >= health.policy().bulk))
+      health.reject('Downloads are busy. Try again shortly.')
+    readers++
+    if (background) bulk++
+    peakReaders = Math.max(peakReaders, readers)
+    res.once('close', () => {
+      readers--
+      if (background) bulk--
+    })
+  }
+  async function browse(params, send, res, session) {
     const raw = params.get('after') ?? '0'
     const after = Number(raw)
     if (
@@ -129,7 +174,16 @@ export async function relay(file, options) {
       after > net.events.size
     )
       return send(400, { error: 'Invalid position.' })
-    return send(200, pages.read(after))
+    const behind = net.events.size - after > 8
+    reserveRead(res, behind)
+    const { delay, pageBytes } = health.policy()
+    if (delay && behind) {
+      await wait(delay)
+      if (res.destroyed) return
+      if (closed) return send(503, { error: 'The service is restarting.' })
+      if (access && !access.valid(session)) return send(401, { error: 'Check your relay access.' })
+    }
+    return send(200, pages.read(after, pageBytes))
   }
 
   async function handle(req, res) {
@@ -157,6 +211,7 @@ export async function relay(file, options) {
       const handshake =
         access && (route === 'POST /v1/access/session' || route === 'POST /v1/access/challenge')
       const invitation = access && route === 'POST /v1/invitations'
+      const support = access && route === 'POST /v1/contact'
       const notification = alerts && route === 'POST /v1/alerts'
       const upload = media && route === 'POST /v1/media'
       const download = media && route === 'POST /v1/media/read'
@@ -169,6 +224,7 @@ export async function relay(file, options) {
             '/v1/access/challenge',
             '/v1/access/session',
             '/v1/invitations',
+            '/v1/contact',
           ].includes(url.pathname) ||
             (alerts && url.pathname === '/v1/alerts') ||
             (media && ['/v1/media', '/v1/media/read'].includes(url.pathname)))
@@ -180,13 +236,15 @@ export async function relay(file, options) {
             res.setHeader('WWW-Authenticate', 'Bearer')
             return send(401, { error: 'Check your relay access.' })
           }
+          res.setHeader('LLAP-Service', health.text)
+          res.setHeader('Access-Control-Expose-Headers', 'LLAP-Service')
         }
       }
       if (route === 'GET /v1/events') {
         if (access) {
           const records = net.events.size
           const { historyBytes, ordinaryBytes, ordinaryRecords } = budget.stats(records)
-          const names = ['LLAP-Space']
+          const names = ['LLAP-Space', 'LLAP-Service', 'Retry-After']
           if (media) names.push('LLAP-Media')
           if (alerts) {
             names.push('LLAP-Alerts')
@@ -204,7 +262,7 @@ export async function relay(file, options) {
             }),
           )
         }
-        return browse(url.searchParams, send)
+        return await browse(url.searchParams, send, res, session)
       }
       if (route === 'GET /v1/updates') {
         if (listeners.size >= maxSubscribers)
@@ -215,6 +273,7 @@ export async function relay(file, options) {
         route !== 'POST /v1/events' &&
         !handshake &&
         !invitation &&
+        !support &&
         !upload &&
         !download &&
         !notification
@@ -230,8 +289,17 @@ export async function relay(file, options) {
       if (inFlight >= maxSubmissions)
         return send(503, { error: 'This relay is busy. Try again later.' })
       const tooLarge = () => send(413, { error: 'Record too large.' })
-      const limit = handshake || invitation || download || notification ? 4096 : maxWireBytes
+      const limit =
+        handshake || invitation || download || notification || support ? 4096 : maxWireBytes
       if (Number(req.headers['content-length']) > limit) return tooLarge()
+      // Reserve the last four slots for small requests, including safety
+      // changes. Never trust an absent length to bound a streaming body.
+      const priority = inFlight >= maxSubmissions - 4
+      if (
+        priority &&
+        (download || upload || invitation || Number(req.headers['content-length']) > 32768)
+      )
+        health.reject()
       inFlight++
       peakInFlight = Math.max(peakInFlight, inFlight)
       try {
@@ -240,9 +308,20 @@ export async function relay(file, options) {
         for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           size += chunk.length
           if (size > limit) return tooLarge()
+          if (priority && size > 32768) health.reject()
           chunks.push(chunk)
         }
         const body = parseJson(Buffer.concat(chunks, size), limit)
+        if (support) {
+          try {
+            const changed = access.help(session, body, health.acknowledge)
+            health.update()
+            res.setHeader('LLAP-Service', health.text)
+            return send(200, changed)
+          } catch {
+            return send(403, { error: 'Check your organizer access.' })
+          }
+        }
         if (notification) {
           try {
             return send(200, alerts.edit(session, body))
@@ -251,19 +330,27 @@ export async function relay(file, options) {
           }
         }
         if (handshake || invitation) {
+          if (invitation) health.invite()
           try {
             const data = invitation
               ? access.invite(session, body)
               : route === 'POST /v1/access/challenge'
                 ? access.challenge(body)
-                : await access.login(body)
+                : await access.login(body, () => {
+                    if (health.policy().safety)
+                      health.reject(
+                        'New signups are paused. Keep your invitation and ask the organizer.',
+                      )
+                  })
             return send(200, data)
-          } catch {
+          } catch (error) {
+            if (error instanceof RelayBusy) throw error
             return send(403, { error: 'Check your relay access.' })
           }
         }
         if (download) {
           if (!access.valid(session)) return send(403, { error: 'Check your relay access.' })
+          reserveRead(res, true)
           const file = media.read(session.owner, body)
           if (!file) return send(404, { error: 'This file is unavailable.' })
           return send(200, file)
@@ -279,11 +366,16 @@ export async function relay(file, options) {
       }
     } catch (err) {
       if (res.headersSent) return res.end()
+      if (err instanceof RelayBusy) {
+        res.setHeader('Retry-After', req.method === 'GET' ? '1' : '15')
+        return send(503, { code: 'relay-busy', error: err.message })
+      }
       if (err instanceof HistoryLimit)
         return send(503, { code: 'history-capacity', error: err.message })
       if (err instanceof MediaLimit)
         return send(503, { code: 'media-capacity', error: err.message })
       if (err instanceof StoredHistoryError) return send(503, { error: err.message })
+      if (err instanceof StorageError) health.failedWrite()
       const status = err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
       return send(status, {
         error:
@@ -303,6 +395,7 @@ export async function relay(file, options) {
     const event = await net.ingest(input, fresh, (e) => {
       if (access && !access.permits(session, e)) throw Error('Relay access changed while saving.')
       const change = budget.prepare(net.events.size, [e])
+      health.write(e.body, Buffer.byteLength(change.rows[0]), !!bytes)
       try {
         // The row number is part of the write condition. A second process
         // using a stale in-memory graph cannot append over an unseen update.
@@ -322,6 +415,7 @@ export async function relay(file, options) {
     if (!inserted && bytes && (!access.permits(session, event) || !media.matches(event, bytes)))
       throw new HistoryConflict('This record already exists without a matching current file.')
     if (inserted) {
+      health.saved()
       if (access) pages.compact(event, inserted)
       alerts?.onEvent(event)
       notice()
@@ -333,6 +427,8 @@ export async function relay(file, options) {
   const flight = new Map()
   async function pull(address) {
     if (access) throw Error('Invitation-only relays do not repeat other services.')
+    if (health.policy().light && health.status.reason !== 'history')
+      health.reject('Repeating will resume when the relay recovers.')
     const base = sourceAddress(address)
     if (flight.has(base)) return flight.get(base)
     const job = readPeer(base)
@@ -427,11 +523,14 @@ export async function relay(file, options) {
     app,
     handle,
     stats,
+    checkResources: health.check,
     access,
     net,
     pull,
     initialize,
     close: () => {
+      closed = true
+      health.close()
       for (const res of listeners.keys()) res.end()
       media?.close()
       alerts?.close()

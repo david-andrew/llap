@@ -158,6 +158,28 @@ Use a dedicated HTTPS origin. Plain HTTP is limited to literal loopback hosts fo
 
 An invitation-only service can include an optional `LLAP-Space` response header on authenticated `GET /v1/events` and expose the header to browser readers with `Access-Control-Expose-Headers`. The value is a JSON object `{bytes,byteLimit,records,recordLimit}` within 512 UTF-8 bytes. All fields are nonnegative safe integers and limits are positive. Usage counts all stored records and the sum of their UTF-8 JSON sizes. The two limits are for ordinary writes, exclusive of space reserved for safety actions. Usage can exceed these thresholds. Numbers may be stale or incorrect. Treat an absent or malformed report as unknown and do not use it to decide whether to accept data or authorize operations.
 
+### Service status and help
+
+An invitation-only service can send an optional `LLAP-Service` response header on authenticated reads of `/v1/events` and `/v1/updates`. Expose it to browser readers. To announce changes without requiring another read, send a comment line beginning with the exact ASCII prefix `: llap-service ` followed by the same compact JSON and two LF bytes on the authenticated count stream. Old clients ignore comments. This does not change the log, cursor or count.
+
+The JSON must fit in 224 UTF-8 bytes. The version 1 fields are closed.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Integer 1 |
+| `level` | `normal`, `busy` for paced downloads, `light` for smaller writes without new uploads or invitations, `chat` for messages and connection changes, or `safety` for safety changes alone |
+| `reason` | Null for normal operation. Otherwise `disk`, `memory`, `slow`, `traffic`, `history` or `storage` |
+| `lasting`, `recovering` | Booleans. Both false during normal operation. The reference marks trouble lasting after two minutes, and flags recovery while easing restrictions. |
+| `days` | Null or an integer from zero to 30 estimating remaining days of ordinary history writes at the recent pace. Never a deletion date. |
+| `contact` | Null or the public profile key of a volunteer on this service |
+| `incident`, `seen` | Optional pair, only with a contact. A 16-digit lowercase hexadecimal reference for the current issue and a boolean acknowledgment. Neither conveys authority. |
+
+An active organizer can use their original device and authenticated `POST /v1/contact` with `{listed:true}` to name themselves as the single volunteer. Use `{listed:false}` to withdraw. Return `{contact}`. Do not replace someone else's active listing. Only the listed volunteer's original device can post `{seen:incident}` at that same endpoint after reviewing that exact issue. Return `{seen:true}`. Include the current status header on success. Drop acknowledgments after two hours, a restart, recovery, a change of contact or cause, or increased severity. No action sends a message or creates a link. Keep all of this outside signed history.
+
+Treat the service's account of available space, problems, volunteers and acknowledgment as advisory. A relay can lie. Ignore malformed and unsupported reports. Resolve any volunteer name locally and still require ordinary contact permissions to message anyone. Never use a status report to establish identity, alter signature checks, select a new service, share data with another host or make a payment.
+
+The reference service uses HTTP 503 with code `relay-busy` when deferring work. Respect `Retry-After` where present. The reference reader retries a paced history GET up to twice with jitter when the interval is one second. Cancel pending reads on lock. Keep drafts and reconcile missing write receipts against verified history before retrying. Safety changes have priority but cannot be guaranteed when the host has no space, is unreachable or is refusing service.
+
 ### Optional chat alerts
 
 An invitation-only service can offer [Web Push](https://www.rfc-editor.org/rfc/rfc8030.html) for individual conversations. Alerts are an operator and device preference. They contribute nothing to graph access, signed history or private device sync.
@@ -469,7 +491,7 @@ Apply the normal verified merge, recheck authority and retain conflict evidence.
 
 The append-only log is public. Membership, revocations, all historical profile versions, reports, interactions, timestamps and ciphertext are enumerable even across disconnected components. The network filter is an application policy. A custom client can read public posts directly. Anyone can model arbitrary bytes as data outside the DM feature. No protocol can force unrelated services to obey its rules.
 
-The reference implementation materializes the full log in memory on each client and server. It is a small-network experiment. Do not accept untrusted public traffic before addressing storage exhaustion, moderation, history privacy, response limits, peer equivocation, key recovery, denial of service and independent implementation review. [Douceur's Sybil attack analysis](https://www.microsoft.com/en-us/research/publication/the-sybil-attack/) explains why multiple keys alone cannot establish distinct people.
+The reference implementation verifies the full log on clients and servers. Invitation-only relays can load sealed mail payloads from disk on demand. Every client still needs the full signed history. This is a small-network experiment. Do not accept untrusted public traffic before addressing storage exhaustion, moderation, history privacy, response limits, peer equivocation, key recovery, denial of service and independent implementation review. [Douceur's Sybil attack analysis](https://www.microsoft.com/en-us/research/publication/the-sybil-attack/) explains why multiple keys alone cannot establish distinct people.
 
 
 ## Browser transfers and replica reconciliation

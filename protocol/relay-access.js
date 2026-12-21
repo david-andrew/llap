@@ -146,7 +146,59 @@ function estimate(text, fields) {
 export const readRelaySpace = (text) => estimate(text, { records: instant, recordLimit: positive })
 export const readRelayMedia = (text) => estimate(text, { days: storageDays })
 
+// A service can describe delays and name a volunteer. It cannot insert
+// copy, links, arbitrary commands or a new contact into the user's graph.
+export function readServiceStatus(text) {
+  if (typeof text !== 'string' || text.length > 224) return
+  try {
+    const state = parseJson(text, 224)
+    if (
+      matches(
+        state,
+        {
+          v: literal(1),
+          level: (v) => ['normal', 'busy', 'light', 'chat', 'safety'].includes(v),
+          reason: (v) =>
+            [null, 'disk', 'memory', 'slow', 'traffic', 'history', 'storage'].includes(v),
+          lasting: boolean,
+          recovering: boolean,
+          days: (v) => v === null || (instant(v) && v <= 30),
+          contact: optionalId,
+        },
+        { incident: (v) => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v), seen: boolean },
+      ) &&
+      Object.hasOwn(state, 'seen') === Object.hasOwn(state, 'incident') &&
+      (!state.incident || !!state.contact) &&
+      (state.level === 'normal') === (state.reason === null) &&
+      (state.level !== 'normal' || (!state.lasting && !state.recovering))
+    )
+      return Object.freeze(state)
+  } catch {
+    // Optional and advisory. Ignore unknown or malformed status reports.
+  }
+}
+
 export class MediaUnavailable extends Error {}
+
+// Only a busy history read is eligible for automatic retries. A write
+// with a lost receipt must be reconciled with the signed log instead.
+function pause(signal) {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => {
+        signal.removeEventListener('abort', stop)
+        resolve()
+      },
+      1000 + Math.random() * 500,
+    )
+    function stop() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', stop, { once: true })
+  })
+}
 
 // Short-lived bearer credentials are memory-only. Use a new access object per
 // unlocked profile and origin. Never sign because an unknown URL returned 401.
@@ -159,6 +211,9 @@ export class RelayAccess {
   #space
   #media
   #alerts
+  #service
+  #serviceVersion = 0
+  #observers = new Set()
   #alertVersion = 0
   #lifetime = new AbortController()
   constructor(origin, me) {
@@ -180,6 +235,17 @@ export class RelayAccess {
   }
   get alerts() {
     if (!this.#lifetime.signal.aborted) return this.#alerts
+  }
+  get service() {
+    if (!this.#lifetime.signal.aborted) return this.#service
+  }
+  #observe(value) {
+    const next = readServiceStatus(value)
+    if (this.#lifetime.signal.aborted || (!next && value !== null)) return
+    if (JSON.stringify(next) === JSON.stringify(this.#service)) return
+    this.#service = next
+    this.#serviceVersion++
+    for (const notify of this.#observers) notify(next)
   }
   async #login(code, signal) {
     const init = { ...sameOrigin, signal }
@@ -235,6 +301,7 @@ export class RelayAccess {
         '/v1/events',
         '/v1/updates',
         '/v1/invitations',
+        '/v1/contact',
         '/v1/media',
         '/v1/media/read',
         '/v1/alerts',
@@ -244,20 +311,41 @@ export class RelayAccess {
     const signals = [this.#lifetime.signal]
     if (init.signal) signals.push(init.signal)
     const signal = AbortSignal.any(signals)
-    for (let i = 0; i < 2; i++) {
+    let busy = 0,
+      renewals = 0
+    while (renewals < 2) {
       await this.connect(null, signal)
       const current = this.#session
       const headers = new Headers(init.headers)
       headers.set('Authorization', 'Bearer ' + current.token)
       const version = this.#alertVersion
+      const serviceVersion = this.#serviceVersion
       const result = await fetch(destination, { ...init, ...sameOrigin, headers, signal })
+      if (
+        result.ok &&
+        serviceVersion === this.#serviceVersion &&
+        (destination.pathname === '/v1/contact' || (init.method ?? 'GET') === 'GET')
+      )
+        this.#observe(result.headers.get('LLAP-Service'))
       if (result.ok && destination.pathname === '/v1/events' && (init.method ?? 'GET') === 'GET') {
         this.#space = readRelaySpace(result.headers.get('LLAP-Space'))
         this.#media = readRelayMedia(result.headers.get('LLAP-Media'))
         if (version === this.#alertVersion)
           this.#alerts = readAlerts(result.headers.get('LLAP-Alerts'))
       }
+      if (
+        result.status === 503 &&
+        destination.pathname === '/v1/events' &&
+        (init.method ?? 'GET') === 'GET' &&
+        result.headers.get('Retry-After') === '1' &&
+        busy++ < 2
+      ) {
+        void result.body?.cancel().catch(() => {})
+        await pause(signal)
+        continue
+      }
       if (result.status !== 401) return result
+      renewals++
       void result.body?.cancel().catch(() => {})
       if (current === this.#session) this.#session = undefined
     }
@@ -309,12 +397,48 @@ export class RelayAccess {
     if (result?.origin !== this.#origin) throw unavailable()
     return checkInvitation(result)
   }
+  async setContact(listed, signal) {
+    if (!this.canInvite || typeof listed !== 'boolean') throw unavailable()
+    const signals = [AbortSignal.timeout(15000)]
+    if (signal) signals.push(signal)
+    const value = await body(
+      await this.request(this.#origin + '/v1/contact', {
+        ...post({ listed }),
+        signal: AbortSignal.any(signals),
+      }),
+    )
+    if (!matches(value, { contact: optionalId }) || listed !== (value.contact === this.#me?.id))
+      throw unavailable()
+    return value.contact
+  }
+  async acknowledge(incident, signal) {
+    if (
+      !this.canInvite ||
+      !incident ||
+      incident !== this.service?.incident ||
+      this.service.contact !== this.#me?.id
+    )
+      throw unavailable()
+    const signals = [AbortSignal.timeout(15000)]
+    if (signal) signals.push(signal)
+    const value = await body(
+      await this.request(this.#origin + '/v1/contact', {
+        ...post({ seen: incident }),
+        signal: AbortSignal.any(signals),
+      }),
+    )
+    if (!matches(value, { seen: literal(true) })) throw unavailable()
+  }
   // EventSource accepts no Authorization header. Read just the bounded
   // count frames from this relay with fetch instead. Counts are wakeups,
   // never evidence that a record is authentic or that a message arrived.
-  watch(changed, paused) {
+  watch(changed, paused, serviceChanged) {
     const stop = new AbortController()
     const signal = AbortSignal.any([this.#lifetime.signal, stop.signal])
+    if (serviceChanged && !signal.aborted) {
+      this.#observers.add(serviceChanged)
+      signal.addEventListener('abort', () => this.#observers.delete(serviceChanged), { once: true })
+    }
     let retry,
       backoff = 1000
     async function run(access) {
@@ -354,6 +478,8 @@ export class RelayAccess {
             const line = buffer.slice(0, n).replace(/\r$/, '')
             buffer = buffer.slice(n + 1)
             if (line.length > 256) throw Error('Unexpected update stream.')
+            if (!signal.aborted && line.startsWith(': llap-service '))
+              access.#observe(line.slice(': llap-service '.length))
             if (!line || line.startsWith(':')) continue
             if (!/^data: ?(?:0|[1-9]\d{0,9})$/.test(line)) throw Error('Unexpected update stream.')
             latest = Number(line.slice(5))
