@@ -3,6 +3,7 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import { identity, hash, utf, canon, encode, decode } from './events.js'
+import { label, signed, validate } from './statement.js'
 import { id, instant, matches, literal, signature, envelope, string } from './fields.js'
 import { maxBundleBytes, parseJson } from './codec.js'
 import { canSign, currentDevice, grantDevice } from './devices.js'
@@ -24,19 +25,6 @@ const packetFields = {
   request: (v) => v === null || id(v),
   box: envelope(maxBundleBytes, 1),
   sig: signature,
-}
-const label = (name, payload) => 'llap.' + name + '.v1\n' + canon(payload)
-async function signed(name, me, data) {
-  const secret = await crypto.subtle.importKey('pkcs8', decode(me.signKey), 'Ed25519', false, [
-    'sign',
-  ])
-  const sig = await crypto.subtle.sign('Ed25519', secret, utf(label(name, data)))
-  return Object.freeze({ ...data, sig: encode(new Uint8Array(sig)) })
-}
-async function validate(name, key, { sig, ...data }) {
-  const pub = await crypto.subtle.importKey('raw', decode(key), 'Ed25519', false, ['verify'])
-  if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), utf(label(name, data)))))
-    throw Error('Could not verify this device.')
 }
 function current(request) {
   const remaining = request.until - Date.now()

@@ -98,6 +98,10 @@ net.replace(next)
 
 Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
 
+## Live connections
+
+Use [rendezvous.js](protocol/rendezvous.js) with an explicitly selected room service to connect two known devices. [live.js](protocol/live.js) authenticates the signed negotiation against each local graph. [channel.js](protocol/channel.js) frames bounded messages and reconciles missing signed events. The transport requires a browser with WebRTC support. See the [wire format, room commands and privacy limits](docs/protocol.md#optional-live-transport). An application must decide what to share, request consent and end connections when authorization changes.
+
 ## Keep one identity on multiple devices
 
 Use [pairing.js](protocol/pairing.js) to [pair two devices](docs/protocol.md#pair-a-new-device) and exchange encrypted updates. Show the words on both screens before granting access and again before accepting an approval. A private update can include selected application data. Keep passphrases and long-term private keys on the device that created them.

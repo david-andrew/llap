@@ -94,6 +94,33 @@ Sign UTF-8 of `llap.private.v1`, LF and the canonical header with box added, exc
 * Configured repeaters pull, verify and deduplicate. A relay may withhold records, serve conflicting views or fall behind. Replicas may order different authors differently. Recheck merges, revocations and conflicting keys as specified below. Use one writer per signing key, choose relay peers deliberately, and verify against more than one source for important decisions.
 * Signed bytes may be carried by other transports, but a receiver still needs history and current policy checks. This implementation ships HTTP and server-sent events. An SMS address is neither a credential nor evidence of a path.
 
+## Optional live transport
+
+Implementations can exchange history and establish calls without a shared event relay. Use an authenticated, ordered WebRTC data channel. The signaling service routes connection setup only. It can delay, deny, correlate or record requests. It sees network addresses and room traffic. An observer with a copy of the graph can calculate room codes. A peer can learn your network address. Ask before enabling this transport. Keep media capture off until a separate, explicit call action.
+
+### Connection setup
+
+Each endpoint is a primary ID or a device grant ID (a slot). Check both slots locally at each step. A granted slot uses its grant's signing and message keys. Require distinct active endpoints of the same owner or a current path in both directions between the owners. Never let the remote party supply the graph or an unrecognized identity for this check. Close the connection when the condition fails.
+
+1. Host supplies a fresh random 32-byte challenge, first. Guest supplies its own independent random 32-byte nonce, second. Encode both as base64url. Use one state machine per attempt and expire it within 60 seconds. The guest knows the intended host slot in advance.
+2. Exchange three signed objects, guest knock, host offer, then guest answer. Each has `{v:1,kind,from,to,first,second,prior,sdp,sig}`. Use lowercase kinds `knock`, `offer`, `answer`. From and to are slot IDs. Prior is null for the knock. Otherwise it is base64url of SHA-256 over UTF-8 of `llap.live.transcript.v1`, LF and the canonical preceding signed object. SDP is the empty string for a knock. For an offer or answer it is the complete session description including the DTLS certificate fingerprint, bounded to 49,152 code units. Sign the UTF-8 bytes of `llap.live.v1`, LF and the canonical object excluding sig.
+3. Encode each canonical signed object in UTF-8 (at most 65,536 bytes). Encrypt with the envelope rules, one recipient at to and context `{purpose:"live",v:1}`. For transfer only, replace keys with its only entry's wrapped field at top level. The recipient restores the keys array with its own slot before opening. Send the base64url of the canonical resulting envelope in UTF-8. Verify every field, both nonces, sequence, prior digest, authorization and signature before proceeding. Consume each step once. Submit only the authenticated SDP to WebRTC.
+4. Use an ordered reliable channel labeled `llap/1` with negotiated ID 0. Negotiate empty audio and video transceivers for later use. Once both descriptions are set and the channel opens, the host sends the text `llap-ready`. The guest waits for that confirmation before closing its signaling connection. No camera or microphone is needed for a data exchange. See the [WebRTC security architecture](https://www.rfc-editor.org/rfc/rfc8827.html) and [WebRTC specification](https://www.w3.org/TR/webrtc/).
+
+### Sloppy room adapter
+
+The reference adapter uses the game namespace `llap-v1`. Encode the first 60 bits of SHA-256 over UTF-8 of `llap.room.v1`, LF and the slot ID in uppercase RFC 4648 base32 without padding. This is the 12-character room address. Keep a separate fresh 32-byte base64url hosting key per device, local to the chosen service. This key only reserves the room. It has no identity authority. Use a secure WebSocket outside loopback tests.
+
+Host sends `host llap-v1 ROOM KEY`, receives `hosting ROOM` and later `guest ID`. Guest sends `join llap-v1 ROOM` and receives `asking` or `wait REASON`. Route host packets by `invite ID PACKET` (delivered as `invite PACKET`) and guest packets by `reply PACKET` (delivered as `reply ID PACKET`). Host sends the initial challenge as `hello.FIRST`. Split each encrypted signal, at most 124,000 characters, into ordered 3,400-character pieces with a possibly shorter last piece. Each packet is `INDEX.COUNT.PIECE`, with zero-based decimal indices. Reject a size, count or order mismatch. Keep lines below 4,096 bytes. Host sends `done ID` when finished. Handle disconnects, room conflicts, capacity failures and expiry. Use ping and pong every 20 seconds on an idle socket. The adapter ignores optional service credentials.
+
+### Ordered updates
+
+After connection confirmation, each packet starts with one text frame containing JSON `{v:1,type,bytes,gzip}` of at most 192 bytes. Type matches `[a-z][a-z0-9.-]{0,31}`. Bytes is the positive encoded payload size. Gzip is a boolean indicating gzip compression. Follow with contiguous binary frames of 12,000 bytes except for a potentially shorter final frame. Cap both compressed and decompressed payloads at 36 MiB. Decode fatal UTF-8. Apply stricter per-type limits. Bound queued input, apply backpressure and close on framing errors.
+
+* `inventory` is a JSON array of up to 25,000 distinct event IDs the peer already has. This list is only a hint. Send missing events in local log order.
+* `events` is a JSON array of up to 25,000 signed wire records within 24 MiB. Replay against a copy, validating each record and its dependencies. Commit atomically. Duplicates are harmless. Never assume a peer's log is complete.
+* `private` carries an encrypted private device update. Only accept it between different active devices of the same profile. Applications may define other types for mutually supported features.
+
 ## View and reporting policy
 
 Run breadth-first search from the viewer, excluding anyone who blocks them or whom they block. A mutual edge counts once. A DM is admitted only when both searches succeed. A client must also filter old conversations against the current view. Copies already delivered are beyond recall.
