@@ -46,3 +46,12 @@ let display_words = (positions:array<int64> dictionary:array<string>):>array<str
     }
     return result
 }
+
+# Pass the public binding from a verified, active device. A complete primary
+# binding uses the profile key as both the slot and signing key.
+let device_words = (owner:string slot:string key:string box:string):>array<int64> => {
+    if not valid_id(owner) or not valid_id(slot) or not valid_id(key) or not valid_id(box) return []
+    if (owner =? slot) not =? (owner =? key) return []
+    let payload = 'llap.device.compare.v1\n\{"box":"{box}","key":"{key}","owner":"{owner}","slot":"{slot}"\}'
+    return fingerprint(sha256(payload as array<uint8>))
+}

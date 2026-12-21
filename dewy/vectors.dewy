@@ -6,7 +6,7 @@
 from p"lib/sha256.dewy" import sha256
 from p"meeting_vectors.dewy" import check_meetings
 from p"lib/encoding.dewy" import hex_bytes
-from p"comparison.dewy" import (profile_words meeting_words)
+from p"comparison.dewy" import (profile_words meeting_words device_words)
 from p"lib/graph.dewy" import (Edge undirected route)
 from p"view.dewy" import (Network paths concerns can_converse gateways circles)
 
@@ -63,6 +63,8 @@ let main = ():>void => {
     printl"meet {meeting_words(a b [])}"
     printl"cut {meeting_words(b a [b])}"
     printl"both {meeting_words(b a [b a])}"
+    let box = "DW4Klckiyt_N3eHWSYE2yNm07djMCqsPlpvDT_qdPjc"
+    printl"device {device_words(a a a box)}"
     printl"meetings {check_meetings()}"
     loop seed in [1..17) { _graph_case(seed) }
 }

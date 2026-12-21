@@ -23,6 +23,8 @@ let words = display_words(positions dictionary)
 
 Use the two original public signing keys and the current cut epoch. `profile_words(key)` looks up an individual profile. Use `meeting_words` for a mutual confirmation. Both return eight zero-based positions or an empty array for invalid input. Require all eight and use the same reviewed [dictionary](../words/) on both devices. The positions and example are in [comparison.json](../docs/comparison.json). A match only establishes that the inputs agree. It confers no link by itself.
 
+`device_words(owner slot key box)` uses the public signing and message keys bound in one verified, active grant or an original profile. For an original device, owner, slot and key are the same profile ID. These public words label [receiving devices](../docs/protocol.md#reviewing-receiving-devices). They cannot authorize a device.
+
 ## Check a meeting
 
 Supply only the active, verified confirmations of one pair in one cut epoch. Sort by the ASCII event ID before assigning positions. Replace the entire input when a cut, a signing conflict or a revocation changes which confirmations are active.

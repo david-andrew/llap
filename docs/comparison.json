@@ -24,5 +24,32 @@
     "grid",
     "require",
     "burden"
-  ]
+  ],
+  "device": {
+    "owner": "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o",
+    "slot": "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o",
+    "key": "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o",
+    "box": "DW4Klckiyt_N3eHWSYE2yNm07djMCqsPlpvDT_qdPjc",
+    "positions": [
+      613,
+      1286,
+      894,
+      1912,
+      773,
+      1592,
+      1366,
+      1328
+    ],
+    "hex": "4CB419BF77860B8E2AB5",
+    "english": [
+      "erosion",
+      "patch",
+      "hurt",
+      "upper",
+      "gaze",
+      "shove",
+      "print",
+      "plastic"
+    ]
+  }
 }

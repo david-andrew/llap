@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { Network } from '../protocol/network.js'
+import { deviceFingerprint } from '../protocol/audience.js'
 import { circles } from '../protocol/reach.js'
 import {
   meetingFingerprint,
@@ -48,6 +49,11 @@ assert.deepEqual(
 )
 check('cut ' + list((await meetingFingerprint(a, b, [b])).positions))
 check('both ' + list((await meetingFingerprint(a, b, [a, b])).positions))
+const history = new Network()
+for (const e of JSON.parse(await file('../docs/vectors.json')).events) await history.replay(e)
+const device = await deviceFingerprint(history, a, a)
+assert.deepEqual(device.positions, sample.device.positions)
+check('device ' + list(device.positions))
 const cases = (await file('../docs/meetings.txt'))
   .split(/\r?\n/)
   .filter((line) => line && !line.startsWith('#'))
@@ -133,7 +139,7 @@ for (let initial = 1; initial <= 16; initial++) {
 }
 assert.equal(row, output.length)
 console.log(
-  'Dewy and JavaScript agree on 14 digests, 4 word comparisons, ' +
+  'Dewy and JavaScript agree on 14 digests, 5 word comparisons, ' +
     cases.length +
     ' meeting cases, ' +
     groups +

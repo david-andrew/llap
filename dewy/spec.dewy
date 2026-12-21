@@ -6,7 +6,7 @@ from p"lib/sha256.dewy" import sha256
 from p"lib/encoding.dewy" import (hex_bytes unpack_unsigned is_base64url decimal)
 from p"links.dewy" import (Half link_state)
 from p"meeting_vectors.dewy" import check_meetings
-from p"comparison.dewy" import (profile_words meeting_words fingerprint display_words)
+from p"comparison.dewy" import (profile_words meeting_words fingerprint display_words device_words)
 from p"lib/graph.dewy" import (Edge Graph undirected traverse route lookup)
 from p"view.dewy" import (Network paths concerns can_converse gateways circles)
 
@@ -46,6 +46,15 @@ decimal_limits = () => {
     $expect decimal("4.") =? -1
     $expect decimal("-4") =? -1
     $expect decimal("") =? -1
+}
+
+$test
+public_device_comparison = () => {
+    let owner = "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o"
+    let box = "DW4Klckiyt_N3eHWSYE2yNm07djMCqsPlpvDT_qdPjc"
+    $expect same_numbers(device_words(owner owner owner box) [613 1286 894 1912 773 1592 1366 1328])
+    $expect device_words(owner box owner box).length =? 0
+    $expect device_words(owner owner owner "").length =? 0
 }
 
 $test

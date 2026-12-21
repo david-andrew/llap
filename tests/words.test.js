@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { codeFor } from '../protocol/events.js'
+import { Network } from '../protocol/network.js'
+import { activeDevices, deviceFingerprint } from '../protocol/audience.js'
 import {
   languages,
   fingerprint,
@@ -19,6 +21,15 @@ import {
 const read = (path) => readFile(new URL('../' + path, import.meta.url), 'utf8')
 const sample = JSON.parse(await read('docs/comparison.json'))
 const [a, b] = sample.keys
+test('a device comparison uses the public binding in the signed example', async () => {
+  const net = new Network()
+  for (const e of JSON.parse(await read('docs/vectors.json')).events) await net.replay(e)
+  const { positions, hex, english, ...binding } = sample.device
+  assert.deepEqual(activeDevices(net, a), [{ ...binding, since: null }])
+  const print = await deviceFingerprint(net, a, a)
+  assert.deepEqual(print, { positions, hex })
+  assert.deepEqual(displayWords(print, wordList(await read('words/english.txt'))), english)
+})
 const distinct = 'KaF6aFFoG81AVSRBqY4Ii1XOrWGS0KeKFE8k5hhFY8k'
 
 test('meeting comparison is symmetric, bound to both profile IDs and cut history', async () => {

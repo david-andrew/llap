@@ -5,7 +5,9 @@
 import { id, matches, literal, string, sortedKeys } from './fields.js'
 import { utf, parseJson } from './codec.js'
 import { sealEnvelope, unseal, retainKey } from './envelope.js'
-import { canSign, devicesFor } from './devices.js'
+import { canSign } from './devices.js'
+import { recipientSlots, audienceSlots, checkAudience } from './audience.js'
+export { recipientSlots }
 
 export const maxMembers = 8
 export const maxLetter = 64000
@@ -35,24 +37,17 @@ export function roster(members) {
   return sorted
 }
 export const conversationId = (members) => roster(members).join('.')
-export function recipientSlots(net, members) {
-  const keys = new Map()
-  for (const owner of members) {
-    const person = net.people.get(owner)
-    if (!person || net.forks.has(owner)) throw Error('One of these profiles is unavailable.')
-    keys.set(owner, person.box)
-    for (const entry of devicesFor(net, owner))
-      if (entry.state === 'active') keys.set(entry.grant, entry.box)
-  }
-  return keys
-}
-export async function prepareMail(net, me, members, data) {
+export async function prepareMail(net, me, members, data, expected) {
   const audience = roster(members)
   if (!canSign(net, me) || !audience.includes(me.id) || !net.canConverse(audience))
     throw Error('Everyone needs a current path to everyone else.')
+  const initial = audienceSlots(net, audience)
+  if (expected !== undefined) checkAudience(net, audience, expected)
   const bytes = utf(JSON.stringify(validText(structuredClone(data), audience)))
   if (bytes.length > byteLimit) throw Error('Shorten this letter and try again.')
   const box = await sealEnvelope(context(me.id, audience), recipientSlots(net, audience), bytes)
+  checkAudience(net, audience, initial)
+  if (!canSign(net, me) || !net.canConverse(audience)) throw Error('Check the connection again.')
   return { type: 'mail', members: audience, box }
 }
 

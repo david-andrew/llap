@@ -19,6 +19,13 @@ import { pack, unpack, merge } from '../protocol/transfer.js'
 import { prepareDelivery, openDelivery, deliveryPrefix } from '../protocol/delivery.js'
 import { changesSize, prepareChanges, openChanges, changesPrefix } from '../protocol/delivery.js'
 import { historyTips, ancestors, sharedHistory, maxTips } from '../protocol/changes.js'
+import {
+  audienceSlots,
+  deviceDelta,
+  activeDevices,
+  deviceFingerprint,
+} from '../protocol/audience.js'
+import { meetingFingerprint, profileFingerprint } from '../protocol/words.js'
 
 const send = async (net, key, body) => net.ingest(await net.make(key, body), true)
 async function people() {
@@ -339,4 +346,57 @@ test('history tips cover only predecessors, converge across order and obey the h
   }
   assert.equal(historyTips(net).length, maxTips)
   assert.ok(ancestors(net, historyTips(net)).size < net.events.size)
+})
+
+test('a reviewed message audience cannot expand or shrink silently across a device change', async () => {
+  const { net, a, b, c, group, device } = await people()
+  const baseline = audienceSlots(net, group)
+  assert.deepEqual(baseline, group.slice().sort())
+  assert.ok(Object.isFrozen(baseline))
+  const first = await prepareMail(net, a, group, note, baseline)
+  const tablet = await device(c)
+  const initial = first.box.keys.map((k) => k.slot)
+  const expanded = deviceDelta(net, group, initial)
+  assert.equal(expanded.devices.length, 4)
+  assert.equal(expanded.added.length, 1)
+  assert.equal(expanded.added[0].owner, c.id)
+  assert.equal(expanded.added[0].slot, tablet.grant)
+  assert.deepEqual(expanded.removed, [])
+  await assert.rejects(prepareMail(net, a, group, note, baseline), /device list changed/)
+  const next = await prepareMail(net, a, group, note, expanded.slots)
+  assert.deepEqual(
+    next.box.keys.map((k) => k.slot),
+    expanded.slots,
+  )
+  await send(net, c, revokeDevice(net, tablet.grant))
+  const reduced = deviceDelta(net, group, expanded.slots)
+  assert.equal(reduced.added.length, 0)
+  assert.deepEqual(reduced.removed, [tablet.grant])
+  assert.deepEqual(reduced.slots, baseline)
+  await assert.rejects(prepareMail(net, a, group, note, expanded.slots), /device list changed/)
+  await send(net, b, { type: 'cut', to: a.id, block: true })
+  await assert.rejects(prepareMail(net, a, group, note, baseline), /path/)
+})
+
+test('device words identify an active key pair independently of display name, meeting and personal words', async () => {
+  const { net, a, b, device } = await people()
+  const tablet = await device(a)
+  const original = await deviceFingerprint(net, a.id, a.id)
+  const extra = await deviceFingerprint(net, a.id, tablet.grant)
+  assert.notDeepEqual(original, extra)
+  assert.notDeepEqual(extra, await profileFingerprint(tablet.device))
+  assert.notDeepEqual(original, await profileFingerprint(a.id))
+  assert.notDeepEqual(extra, await meetingFingerprint(a.id, b.id))
+  assert.deepEqual(extra, await deviceFingerprint(net.copy(), a.id, tablet.grant))
+  const slots = activeDevices(net, a.id)
+  assert.equal(slots.length, 2)
+  assert.equal(slots[0].since, null)
+  assert.equal(slots[1].box, tablet.box)
+  await assert.rejects(deviceFingerprint(net, b.id, tablet.grant))
+  await send(net, a, { type: 'profile', name: 'Another display name', bio: '', box: a.box })
+  assert.deepEqual(original, await deviceFingerprint(net, a.id, a.id))
+  assert.deepEqual(extra, await deviceFingerprint(net, a.id, tablet.grant))
+  await send(net, a, revokeDevice(net, tablet.grant))
+  await assert.rejects(deviceFingerprint(net, a.id, tablet.grant))
+  assert.deepEqual(activeDevices(net, a.id), [slots[0]])
 })

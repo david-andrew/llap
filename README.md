@@ -245,6 +245,8 @@ A primary signs grants for independent signing and message keys. Each grant has 
 
 The [mail module](protocol/mail.js) uses the same identity and conversation for short messages and longer letters. Pass all profile IDs including your own to `prepareMail(net, me, members, {mode:'message', text:'Hello'})`, sign the returned body and publish it. Use mode `letter` and include subject for correspondence. The receiving client calls `openMail(net, me, verifiedEvent)`. Every member must have a current path to every other member. See the [wire format and limitations](docs/protocol.md#current-messages-and-letters) before use.
 
+Use [audience.js](protocol/audience.js) to show who can read new messages. `activeDevices(net, owner)` lists current receiving keys. `deviceFingerprint(net, owner, slot)` computes public [device words](docs/protocol.md#reviewing-receiving-devices). `deviceDelta(net, members, previousSlots)` separates new and removed devices. Pass the sorted snapshot from `audienceSlots(net, members)` as the optional fifth argument to `prepareMail` to stop when the list has changed since the user saw it. Always recheck the current network before signing.
+
 ## Build a discussion around a claim
 
 Use [the consensus extension](protocol/consensus.js) for statements, evidence, counterarguments and ratings of individual points. Every client computes its own view. A rating has no effect on links, reports or account privileges.

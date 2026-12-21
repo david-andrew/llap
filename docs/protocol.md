@@ -249,6 +249,14 @@ An immutable roster is an array of 2–8 distinct profile IDs including the auth
 
 Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `message` and text of 1–2,000 units. A letter uses mode `letter`, subject of 1–150 units and text of 1–64,000 units. Both support an optional reply event ID. A group of three or more may include a group name of 1–64 units in group. Names and subjects exclude ASCII controls and bidirectional override and isolate controls. Parse unambiguously, validate fields again after opening and display as text only.
 
+### Reviewing receiving devices
+
+Keep a view of the exact recipient slots while someone reviews a message. For an original device the slot and signing key are the owner’s profile ID. The box is the immutable public message key in that profile. For an additional device use its grant event ID as the slot, with the signing key and box in that grant. Include only active grants and available owners. Re-evaluate mutual paths and compare sorted slots immediately before preparing a message, again after encryption and before signing or committing. If anything changed, return control to the sender with the text intact. Never silently address a subset to resolve a disagreement.
+
+An app can compare the latest addressed slots with the last signed mail the sender sent to that roster. Show additions and removals separately. A new device can read new mail addressed to it. Another authorized device may separately share individual earlier message keys. A removal cannot erase earlier copies.
+
+For **device words**, use SHA-256 of UTF-8 `llap.device.compare.v1`, LF and the canonical JSON object `{owner,slot,key,box}` with all four full IDs. Render the same eight numbered positions or hexadecimal fallback as for a [human-readable comparison](#human-readable-comparison). See the device entry in [comparison.json](comparison.json). A new grant produces a different comparison. A display name does not affect these words. Label them separately from personal words and meeting words. The binding is public and can be copied. Matching displays alone confer no authority, proof of possession or evidence that no other device holds a copy.
+
 ### Envelopes
 
 Use standard [Web Crypto](https://www.w3.org/TR/WebCryptoAPI/) operations. This experimental combination requires independent review. Domain labels below mean UTF-8 of the literal label, one LF, and the canonical JSON value. Binary fields are unpadded base64url. Generate fresh keys and randomness for every envelope.
