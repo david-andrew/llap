@@ -28,7 +28,7 @@ Use `--output` for a complete result from the [reference program](examples/repla
 
 ## Run your own relay
 
-**Helping a few friends?** One volunteer can keep a group available when people go offline. Use the [Linux group starter](examples/host.mjs) with a current Node release (24.12 or later). Nobody else needs a server. Use a separate HTTPS address that points to `127.0.0.1:3021` on this computer. Keep that address for the life of the group.
+**Helping a few friends?** One volunteer can keep a group available when people go offline. Follow the [hosting guide](docs/hosting.md) to run the [Linux group starter](examples/host.mjs) with a current Node release (24.12 or later). Nobody else needs a server. Use a separate HTTPS address that points to `127.0.0.1:3021` on this computer. Keep that address for the life of the group.
 
 ```sh
 node examples/host.mjs start https://group.example.org
