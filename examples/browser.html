@@ -12,7 +12,9 @@
   body{max-width:34rem;padding:1.25rem;margin:5vh auto;overflow-wrap:anywhere}
   h1{font-size:2.1rem;line-height:1.15;letter-spacing:-.04em}
   small{font-weight:600}
-  label,input,button,details,output{display:block;font:inherit}
+  label,input,button,details,output,select{display:block;font:inherit}
+  fieldset{border:0;margin:1rem 0;padding:0}
+  select{padding:.5rem;margin:.3rem 0 .8rem;max-width:100%}
   label{font-weight:600}
   input{width:100%;min-width:0;border:1px solid #89978d;padding:.7rem;box-sizing:border-box;border-radius:.6rem;font-weight:400;margin-top:.4rem}
   button,summary{cursor:pointer}
@@ -35,6 +37,23 @@
     <p>Choose your own signed public update. This tab checks the file locally and uses the sender as the starting point. Only use a source you trust. Older files can miss changes.</p>
     <label>Public update <input type="file" id="history" accept=".llap,application/json"></label>
     <output id="root"></output>
+    <fieldset id="rules" hidden>
+      <legend>Which connections count?</legend>
+      <label>Separate paths needed
+        <select id="minimum">
+          <option>1</option><option>2</option><option>3</option><option>4</option>
+        </select>
+      </label>
+      <label>Every link last checked
+        <select id="days">
+          <option value="">Any time</option>
+          <option value="30">Within 30 days</option>
+          <option value="90">Within 90 days</option>
+          <option value="365">Within a year</option>
+        </select>
+      </label>
+      <p>Paths can share the same two ends. Each person in between can count only once. Dates come from the devices involved.</p>
+    </fieldset>
   </details>
   <button id="request" disabled>Check profile</button>
   <output id="result" aria-live="polite"></output>

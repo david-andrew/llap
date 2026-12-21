@@ -3,6 +3,7 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import { challenge } from '../protocol/membership.js'
+import { connectionCheck } from '../protocol/connection.js'
 import { requestProof } from '../protocol/approval.js'
 import { Network } from '../protocol/network.js'
 import { unpack } from '../protocol/transfer.js'
@@ -13,6 +14,7 @@ const result = get('result'),
   root = get('root'),
   button = get('request'),
   history = get('history'),
+  rules = get('rules'),
   provider = get('provider')
 const code = (id) => Object.assign(document.createElement('code'), { textContent: id })
 let graph
@@ -22,6 +24,7 @@ else button.disabled = false
 history.onchange = async () => {
   const file = history.files[0]
   graph = null
+  rules.hidden = true
   result.textContent = ''
   if (!file) {
     root.textContent = ''
@@ -33,6 +36,7 @@ history.onchange = async () => {
     graph = await unpack(new Uint8Array(await file.arrayBuffer()))
     const { net, sender } = graph
     root.replaceChildren('Starting at ' + net.people.get(sender).name, code(sender))
+    rules.hidden = false
   } catch (e) {
     root.textContent = e.message
   } finally {
@@ -41,30 +45,36 @@ history.onchange = async () => {
   }
 }
 
+rules.onchange = provider.oninput = () => result.replaceChildren()
 button.onclick = async () => {
-  button.disabled = history.disabled = provider.disabled = true
+  button.disabled = history.disabled = provider.disabled = rules.disabled = true
   try {
-    const check = challenge(location.origin)
+    const check = graph
+      ? connectionCheck(location.origin, {
+          root: graph.sender,
+          minimum: Number(get('minimum').value),
+          days: Number(get('days').value) || null,
+        })
+      : challenge(location.origin)
     result.textContent = 'Waiting for your approval…'
     const proof = await requestProof(provider.value.trim(), check.request)
-    const { id, connected, hops } = await check.check(
-      proof,
-      graph?.net ?? new Network(),
-      graph?.sender,
-    )
+    const { id, hops, reason } = await check.check(proof, graph?.net ?? new Network())
     result.replaceChildren('Signature verified.', code(id))
-    if (graph)
-      result.append(
-        connected
-          ? hops === 0
-            ? 'This is the starting profile.'
-            : hops + ' ' + (hops === 1 ? 'link' : 'links') + ' from your starting profile.'
-          : 'No path in this copy.',
-      )
-    else result.append('No network file selected. Only key control was checked.')
+    if (!graph) return result.append('No network file selected. Only key control was checked.')
+    if (hops)
+      result.append(hops + ' ' + (hops === 1 ? 'link' : 'links') + ' from your starting profile. ')
+    result.append(
+      {
+        root: 'The starting profile cannot vouch for itself.',
+        outside: 'No path in this copy.',
+        older: 'Every path includes an older link.',
+        shared: 'Too few separate paths meet your rule.',
+        'meets-policy': 'Meets your rule.',
+      }[reason],
+    )
   } catch (e) {
     result.textContent = e.name === 'AbortError' ? 'No proof shared.' : e.message
   } finally {
-    button.disabled = history.disabled = provider.disabled = false
+    button.disabled = history.disabled = provider.disabled = rules.disabled = false
   }
 }

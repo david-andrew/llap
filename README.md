@@ -110,13 +110,15 @@ A profile ID is public. Someone typing it into a login form proves nothing. Use 
 
 ```sh
 node examples/check.js http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://example.org
+# Require two paths with a completed check on every link in the last 90 days
+node examples/check.js http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://example.org 2 90
 ```
 
 Paste the request into 302.social under Settings → Verify for another app. Paste the response back into the original terminal. Only use requests you initiated. A malicious party can claim any origin in a pasted request. This is a demonstration of account control and graph lookup and is unsuitable as a phishing-resistant sign-in flow.
 
 ### Ask from a browser
 
-Serve [the example page](examples/browser.html) with its sibling script and the protocol directory at their existing paths over HTTPS. Start with a signature check, or choose your own signed public update to see the path from that update’s sender. All file processing stays in the example tab.
+Serve [the example page](examples/browser.html) with its sibling script and the protocol directory at their existing paths over HTTPS. Start with a signature check, or choose your own signed public update and set a rule for how many separate paths to require and how recently the people along each path should have met. The sender of the file is the starting point. Check the full key. All file processing stays in the example tab.
 
 A third-party site can open an approval window without asking people to copy JSON. Use [the browser exchange](docs/protocol.md#browser-approval) from a click on an HTTPS page. The person sees the actual site address in the approval window and chooses whether to share a stable public key and a one-time signature.
 
@@ -133,6 +135,35 @@ button.onclick = async () => {
 ```
 
 For server-side decisions create and retain the challenge on the server in the requesting session. Supply its request to the browser, then send the returned proof back for verification on the server. Never accept a browser’s own assertion that it was connected. The requesting app chooses its own trusted root. A different provider can implement the same exchange.
+
+### Check access to one action
+
+The [community garden example](examples/club/) reveals a sample notice when the visitor meets the garden’s own rule. It runs separately from 302.social. The garden can choose a different site to request approval from. No registration with LLAP is needed.
+
+```sh
+APP_ORIGIN=https://garden.example ROOT=YOUR_ROOT_PUBLIC_KEY \
+  RELAY=http://127.0.0.1:3020 MINIMUM=2 DAYS=90 node examples/club/server.js
+```
+
+Replace the example origin with the exact HTTPS origin of a dedicated host you control. Proxy it to `127.0.0.1:3030` without caching, logging bodies or forwarding any other sites. Use a trusted relay with the root profile and recent signed history. Set `PROVIDER` to a different HTTPS origin that implements browser approval. Omit `DAYS` to accept older links and `MINIMUM` to accept one path.
+
+The [server](examples/club/server.js) serves a fixed list of public files and keeps a single attempt per browser in memory. A five-minute, [host-only cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes) identifies the request. The [client](examples/club/client.js) asks for approval only after a click. The server checks the [origin of the POST](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#checking-the-origin-header), consumes the attempt, checks the signature and refreshes the signed graph before releasing anything. An unavailable relay stops the check. Closing the page or restarting the server leaves no lasting access.
+
+For your own app, use the same small [policy interface](docs/protocol.md#local-connection-policy).
+
+```js
+import { connectionCheck } from './protocol/connection.js'
+
+// Keep this object in the requesting session. Send only check.request.
+const check = connectionCheck('https://garden.example', {
+  root: gardenPublicKey, minimum: 2, days: 90
+})
+// After approval, supply the proof and a function returning your fresh Network.
+const { allowed } = await check.check(proof, readMyNetwork)
+if (allowed) showSchedule()
+```
+
+This example is for a single-process pilot. Rate-limit requests at the proxy. Keep authorization decisions private and tied to one action. A relay can omit a recent change and someone can control several accounts. Check with people directly for important decisions. The browser approval flow reveals a stable profile key to the requesting site.
 
 ## Carry an update through another service
 

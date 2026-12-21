@@ -54,16 +54,21 @@ export function challenge(origin) {
     }),
   )
   let consumed = false
+  async function verify(input) {
+    const { id, sig } = matchingProof(request, input)
+    const pub = await crypto.subtle.importKey('raw', decode(id), 'Ed25519', false, ['verify'])
+    if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), message(request, id))))
+      throw Error('Could not verify account control.')
+    readRequest(request)
+    if (consumed) throw Error('Already used.')
+    consumed = true
+    return id
+  }
   return {
     request,
+    verify,
     async check(input, net, root) {
-      const { request: given, id, sig } = matchingProof(request, input)
-      const pub = await crypto.subtle.importKey('raw', decode(id), 'Ed25519', false, ['verify'])
-      if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), message(request, id))))
-        throw Error('Could not verify account control.')
-      readRequest(request)
-      if (consumed) throw Error('Already used.')
-      consumed = true
+      const id = await verify(input)
       const path = net.paths(root).get(id)
       return { id, connected: !!path, hops: path ? path.length - 1 : null }
     },

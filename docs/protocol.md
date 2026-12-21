@@ -325,6 +325,19 @@ Pin the chosen public key. A later edition from that key replaces the entire sel
 
 A relying service keeps a single-use request {v:1, origin, nonce, until} in its own session. Use a canonical HTTPS origin, 32 random bytes for nonce and a five-minute deadline. After explicit consent, sign `llap.membership.v1`, LF and canonical {request,id}. Return {request,id,sig} privately. The service checks the original request, expiration, signature and single-use state, then queries its own fresh graph from its chosen root. Never trust a claimant-supplied path. The copied origin string alone cannot establish who requested the signature.
 
+### Local connection policy
+
+The relying service chooses a starting profile `root`, a minimum path count `minimum` (1–16, default 1) and an optional time window `days` (1–3650, default null). These settings stay on the relying side. They add no fields to the signed request or proof. Pin the starting key independently of the applicant.
+
+1. Verify the single-use proof. Obtain the relying service’s own current signed network. Check the deadline again after refreshing. Reject an unavailable, inconsistent or expired check. The example performs one action per request.
+2. Exclude the starting key itself, unavailable profiles and anyone excluded by the starting profile’s block rules. Work only within its reachable network of active two-way links.
+3. If a window is set, keep a link if the later signed time in its latest completed confirmation is at least `now - days * 86400000` in milliseconds. Use the verifier’s current time and the normal event validation rules. A pending check-in cannot refresh the date. Recompute paths on this temporary view. Filtering never cuts a link or alters message permissions.
+4. Count paths from the starting key to the signing profile that have no **intermediate** profile in common. Count a direct edge only once. A common intermediary carrying many apparently different paths contributes at most one. Require the configured minimum. Return only the action result to the requester.
+
+In the JavaScript reference, `connectionPaths(net, root, id, {since, limit})` lists up to `limit` paths (default 4, maximum 16). The optional inclusive `since` is a Unix millisecond timestamp. The result includes `more`, the original shortest distance `hops` and the filtered distance `qualifyingHops`. A missing route has a null distance. `evaluateConnection(net, id, policy)` is a local preview. `connectionCheck(origin, policy)` combines a fresh account proof with the rule. Pass a current network or a loader function as the second argument to `check(proof, source)`. A loader runs only after signature verification.
+
+Several keys can belong to the same person, several people can coordinate, clocks can be wrong, and a source can hide revocations. A new participant may have few paths. These rules measure the structure and reported recency of one copy. They provide no universal personhood judgment. Offer a human review for people left out.
+
 ### Browser approval
 
 This optional transport carries exactly the same request and response. The verifier retains its challenge in the session where the user initiated the check. Both sites must use canonical HTTPS origins and top-level windows. Use exact [postMessage target origins and source checks](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage). Do not use wildcard destinations. Accept only browser-delivered messages from the expected peer window and origin. Accept one exchange per window.

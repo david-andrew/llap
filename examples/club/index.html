@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Garden shifts · LLAP example</title>
+<style>
+  :root{color-scheme:light dark;font:1.05rem/1.55 system-ui,sans-serif}
+  body{max-width:32rem;padding:1.25rem;margin:6vh auto;overflow-wrap:anywhere}
+  h1{font-size:2.2rem;line-height:1.15;letter-spacing:-.04em;margin-block:1.6rem .6rem}
+  small{font-weight:600}
+  output{display:block;font-weight:600;margin-block:1.4rem}
+  button{cursor:pointer;color:white;background:#17634f;border:0;border-radius:2rem;padding:.75rem 1.3rem;font:inherit;font-weight:650}
+  button:disabled{opacity:.7}
+  details{margin-block:1.4rem}
+  summary{cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+  <small>🖖 LLAP example · Community garden</small>
+  <h1>When’s the next shift?</h1>
+  <p id="rule">The garden shares its shift schedule with people in its network.</p>
+  <p id="provider"></p>
+  <button id="request" disabled>Check my connection</button>
+  <output id="result" aria-live="polite"></output>
+  <details>
+    <summary>What will the garden learn?</summary>
+    <p>If you agree, the garden gets your public profile key and a one-time signature. That key can identify you across sites. The garden checks its own copy of the network. No link is created and you won’t stay signed in.</p>
+    <p>This is a sample schedule. Use a practice profile. Even several paths can lead to the same person using different keys.</p>
+  </details>
+  <noscript>You need JavaScript and a browser that accepts first-party cookies to try this example.</noscript>
+</main>
+<script type="module" src="/client.js"></script>
+</body>
+</html>
