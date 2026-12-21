@@ -53,7 +53,19 @@ DB=new.sqlite node protocol/relay.js
 
 The [initializer](examples/init-relay.js) works offline. It checks the originator and exact checkpoint, verifies the signed history, applies the configured capacity limits, commits one transaction and reopens the database to replay it. It needs a directory with hard link support. A database, journal or SQLite side file at the requested name stops setup. A file prepared for a limited-time account check uses different settings and cannot authorize this operation.
 
-No server address is embedded in an update. When the service is ready over HTTPS, choose **Settings → Shared relay** and check its address from the browser before switching. Keep the browser’s original history intact. Wait to publish changes until after the switch. The service must have the same ordered history or a verified continuation of it. A different ordering needs a separate reconciliation step.
+No server address is embedded in an update. When the service is ready over HTTPS, choose **Settings → Shared relay** and check its address from the browser before switching. Wait to publish changes until after the switch. The service must have every signed record you have. People who met offline may have received them in a different order.
+
+The [relay reader](protocol/relay-view.js) keeps the two [orders and checkpoints](docs/protocol.md#moving-a-network-to-a-relay) separate. Perform a first check only on an explicit user selection. Recheck both checkpoints at confirmation. Store the returned `position` and `next` together before using them. A null position means the logged order matches. Never fall back to `join` after a failed refresh.
+
+```js
+import { RelayView } from './protocol/relay-view.js'
+
+const view = new RelayView(selectedAddress)
+const preview = await view.join(local)
+// Review the address, preview.tip and new records before committing the move.
+// Later, after loading the saved view and position for that same source,
+const update = await view.refresh(savedNetwork, savedPosition)
+```
 
 ### Know when the relay needs more room
 
