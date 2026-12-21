@@ -12,3 +12,5 @@ data/
 .DS_Store
 playwright-report/
 test-results/
+
+__dewycache__/

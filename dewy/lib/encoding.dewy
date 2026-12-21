@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Split an octet stream into unsigned integers, most significant bit first.
+# Ignore an incomplete final group. Widths outside 1..32 produce no groups.
+let unpack_unsigned = (input:array<uint8> width:int64):>array<int64> => {
+    let result:array<int64> = []
+    if width <? 1 or width >? 32 return result
+    let accumulator:int64 = 0
+    let bits:int64 = 0
+    loop octet in input {
+        accumulator = (accumulator << 8) or (octet as int64)
+        bits += 8
+        loop bits >=? width {
+            bits -= width
+            let remaining = bits transmute uint64
+            result.push(accumulator >> remaining)
+            accumulator = accumulator and ((1 << remaining) - 1)
+        }
+    }
+    return result
+}
+
+let hex_bytes = (input:array<uint8>):>string => {
+    let alphabet:string = "0123456789abcdef"
+    let output:array<string> = []
+    loop digit in unpack_unsigned(input 4) {
+        if digit >=? 0 and digit <? alphabet.length { output.push(alphabet[digit]) }
+    }
+    return output.join("")
+}
+
+# RFC 4648 base64url, no padding. Require that unused bits are zero.
+let is_base64url = (text:string):>bool => {
+    let input:array<uint8> = text as array<uint8>
+    let extra = input.length % 4
+    if extra =? 1 return false
+    let digit:int64 = 0
+    loop octet in input {
+        let b = octet as int64
+        if b >=? 65 and b <=? 90 { digit = b - 65 }
+        else if b >=? 97 and b <=? 122 { digit = b - 97 + 26 }
+        else if b >=? 48 and b <=? 57 { digit = b - 48 + 52 }
+        else if b =? 45 { digit = 62 }
+        else if b =? 95 { digit = 63 }
+        else return false
+    }
+    if extra =? 2 return digit % 16 =? 0
+    if extra =? 3 return digit % 4 =? 0
+    return true
+}
+
+let bytes_before = (a:string b:string):>bool => {
+    let left = a as array<uint8>
+    let right = b as array<uint8>
+    let i:int64 = 0
+    loop i <? left.length and i <? right.length {
+        if left[i] not =? right[i] return left[i] <? right[i]
+        i += 1
+    }
+    return left.length <? right.length
+}

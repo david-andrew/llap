@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Zero-based, undirected simple graph. Neighbors are kept in index order so
+# equally short routes are independent of the link insertion order.
+let Edge:type = [left:int64 right:int64]
+let Graph:type = array<array<int64>>
+let Routes:type = [parent:array<int64> first:array<int64> distance:array<int64>]
+
+let _insert = (@graph:Graph vertex:int64 peer:int64):>void => {
+    if vertex >=? 0 and vertex <? graph.length {
+        let row:array<int64> = graph[vertex]
+        let at:int64 = row.length
+        row.push(peer)
+        loop at >? 0 and at <? row.length {
+            let previous = row[at - 1]
+            if previous =? peer return void
+            if previous <? peer break
+            row[at] = previous
+            at -= 1
+        }
+        if at >=? 0 and at <? row.length { row[at] = peer }
+        graph[vertex] = row
+    }
+}
+
+let undirected = (size:int64 edges:array<Edge>):>Graph => {
+    let rows:Graph = []
+    if size <? 0 return rows
+    loop i in [0..size) { rows.push([]) }
+    loop edge in edges {
+        let a = edge.left
+        let b = edge.right
+        if a <? 0 or a >=? size or b <? 0 or b >=? size return []
+        if a not =? b {
+            _insert(@rows a b)
+            _insert(@rows b a)
+        }
+    }
+    return rows
+}
+
+let lookup = (values:array<int64> id:int64):>int64 => {
+    if id >=? 0 and id <? values.length return values[id]
+    return -1
+}
+
+let traverse = (graph:Graph root:int64 excluded:array<int64>):>Routes => {
+    let distance:array<int64> = []
+    let parent:array<int64> = []
+    let first:array<int64> = []
+    let skip:array<bool> = []
+    loop row in graph {
+        distance.push(-1)
+        first.push(-1)
+        parent.push(-1)
+        skip.push(false)
+    }
+    loop v in excluded {
+        if v >=? 0 and v <? skip.length { skip[v] = true }
+    }
+    let queue:array<int64> = []
+    if root >=? 0 and root <? skip.length and not skip[root] {
+        queue.push(root)
+        if root <? parent.length { parent[root] = root }
+        if root <? first.length { first[root] = root }
+        if root <? distance.length { distance[root] = 0 }
+    }
+    let head:int64 = 0
+    loop head <? queue.length {
+        let here = queue[head]
+        head += 1
+        if here >=? 0 and here <? graph.length {
+            let branch = lookup(first here)
+            let hops = lookup(distance here) + 1
+            loop peer in graph[here] {
+                if peer >=? 0 and peer <? skip.length and not skip[peer] {
+                    if peer <? distance.length and distance[peer] =? -1 {
+                        distance[peer] = hops
+                        if peer <? parent.length { parent[peer] = here }
+                        if peer <? first.length {
+                            if here =? root { first[peer] = peer }
+                            else { first[peer] = branch }
+                        }
+                        queue.push(peer)
+                    }
+                }
+            }
+        }
+    }
+    return [parent=parent first=first distance=distance]
+}
+
+let route = (paths:Routes target:int64):>array<int64> => {
+    let result:array<int64> = []
+    let v = target
+    let hops = lookup(paths.distance target)
+    if hops <? 0 or hops >=? paths.parent.length return result
+    loop i in [0..hops+1) { result.push(-1) }
+    loop hops >=? 0 and hops <? result.length {
+        if v <? 0 return []
+        result[hops] = v
+        v = lookup(paths.parent v)
+        hops -= 1
+    }
+    return result
+}

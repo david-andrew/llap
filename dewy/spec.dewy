@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+from p"lib/sha256.dewy" import sha256
+from p"lib/encoding.dewy" import (hex_bytes unpack_unsigned is_base64url)
+from p"comparison.dewy" import (profile_words meeting_words fingerprint display_words)
+from p"lib/graph.dewy" import (Edge Graph undirected traverse route lookup)
+from p"view.dewy" import (Network paths concerns can_converse gateways)
+
+$include_bytes(p"../words/english.txt") as english_data
+
+let digest = (text:string):>string => hex_bytes(sha256(text as array<uint8>))
+
+let same_numbers = (a:array<int64> b:array<int64>):>bool => {
+    if a.length not =? b.length return false
+    let i:int64 = 0
+    loop i <? a.length and i <? b.length {
+        if a[i] not =? b[i] return false
+        i += 1
+    }
+    return true
+}
+
+$test
+standard_hashes = () => {
+    $expect digest("") =? "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    $expect digest("abc") =? "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let message = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    $expect digest(message) =? "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+}
+
+$test
+comparison_pair = () => {
+    let a = "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o"
+    let b = "L24w4dy9VMB_BW5L6UImaVREHu6Ya-w8Ae19EoHky0g"
+    let expected:array<int64> = [278 1131 1343 1715 1912 819 1464 244]
+    $expect same_numbers(meeting_words(a b []) expected)
+    $expect same_numbers(meeting_words(b a []) expected)
+    $expect meeting_words(b b []).length =? 0
+    $expect profile_words("").length =? 0
+    $expect fingerprint([1 2 3]).length =? 0
+}
+
+let edge = (a:int64 b:int64):>Edge => [left=a right=b]
+
+$test
+path_policy = () => {
+    let links = undirected(8 [edge(0 2) edge(0 1) edge(0 2) edge(1 3) edge(2 3) edge(3 4) edge(4 5) edge(2 6)])
+    let net:Network = [links=links blocks=[] frozen=[]]
+    let routes = paths(net 0)
+    $expect same_numbers(route(routes 5) [0 1 3 4 5])
+    $expect same_numbers(route(routes 0) [0])
+    $expect route(routes 7).length =? 0
+    $expect same_numbers(gateways(net 0 5) [3 4])
+    $expect can_converse(net [0 1 2 5])
+    $expect not can_converse(net [0 1 1])
+    $expect not can_converse(net [1 7])
+    net.blocks = [edge(1 0)]
+    $expect same_numbers(route(paths(net 0) 5) [0 2 3 4 5])
+    $expect not can_converse(net [1 0])
+    $expect same_numbers(gateways(net 0 5) [2 3 4])
+    net.frozen = [2]
+    $expect route(paths(net 0) 5).length =? 0
+    $expect route(paths(net 2) 2).length =? 0
+    $expect same_numbers(route(routes 5) [0 1 3 4 5])
+}
+
+$test
+independent_reports = () => {
+    let links = undirected(8 [edge(0 1) edge(0 2) edge(1 3) edge(2 4) edge(4 5) edge(0 6) edge(6 7)])
+    let net:Network = [links=links blocks=[] frozen=[]]
+    let assessment = concerns(net 0 6 [1 3 3 5 7])
+    $expect assessment.reporters =? 4
+    $expect assessment.branches =? 2
+    $expect assessment.total =? 5 / 4
+    net.blocks = [edge(0 1)]
+    let changed = concerns(net 0 6 [1 3 3 5 7])
+    $expect changed.reporters =? 2
+    $expect changed.branches =? 1
+    $expect changed.total =? 1 / 4
+}
+
+$test
+encoding_boundaries = () => {
+    $expect is_base64url("AA")
+    $expect is_base64url("AQI")
+    $expect is_base64url("____")
+    $expect not is_base64url("A")
+    $expect not is_base64url("AB")
+    $expect not is_base64url("AQJ")
+    $expect not is_base64url("AQI=")
+    $expect not is_base64url("あ")
+    $expect same_numbers(unpack_unsigned([255 0] 3) [7 7 6 0 0])
+    $expect same_numbers(unpack_unsigned([255 254 253 252] 32) [4294901244])
+    $expect unpack_unsigned([255] 0).length =? 0
+    $expect unpack_unsigned([255] 33).length =? 0
+    let last:array<uint8> = [255 255 255 255 255 255 255 255 255 255 255]
+    $expect same_numbers(fingerprint(last) [2047 2047 2047 2047 2047 2047 2047 2047])
+}
+
+$test
+english_example = () => {
+    let raw = english_data as string | none
+    match raw {
+        <none> => { $expect false }
+        text:string => {
+            let dictionary = text.trim.split("\n")
+            let a = "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o"
+            let b = "L24w4dy9VMB_BW5L6UImaVREHu6Ya-w8Ae19EoHky0g"
+            let words = display_words(meeting_words(a b []) dictionary)
+            $expect words.join(" ") =? "carpet miracle pony stool upper grid require burden"
+        }
+    }
+}

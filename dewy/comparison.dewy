@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+from p"lib/encoding.dewy" import (unpack_unsigned is_base64url bytes_before)
+from p"lib/sha256.dewy" import sha256
+
+let valid_id = (id:string):>bool => id.length =? 43 and is_base64url(id)
+
+let fingerprint = (bytes:array<uint8>):>array<int64> => {
+    if bytes.length <? 11 return []
+    let prefix:array<uint8> = []
+    loop i in [0..11) { prefix.push(bytes[i]) }
+    return unpack_unsigned(prefix 11)
+}
+
+let profile_words = (id:string):>array<int64> => {
+    if not valid_id(id) return []
+    let payload = "llap.meet.v1/{id}"
+    return fingerprint(sha256(payload as array<uint8>))
+}
+
+# Only canonical ASCII IDs enter the JSON string. Sort both arrays independently.
+let _pair = (a:string b:string):>string => {
+    if bytes_before(a b) return '"{a}","{b}"'
+    return '"{b}","{a}"'
+}
+
+let meeting_words = (a:string b:string epoch:array<string>):>array<int64> => {
+    if not valid_id(a) or not valid_id(b) or a =? b or epoch.length >? 2 return []
+    loop id in epoch { if not valid_id(id) return [] }
+    let cuts:string = ""
+    if epoch.length =? 1 { cuts = '"{epoch[0]}"' }
+    if epoch.length =? 2 { cuts = _pair(epoch[0] epoch[1]) }
+    let keys = _pair(a b)
+    let payload = 'llap.compare.v1\n\{"epoch":[{cuts}],"keys":[{keys}]\}'
+    return fingerprint(sha256(payload as array<uint8>))
+}
+
+let display_words = (positions:array<int64> dictionary:array<string>):>array<string> => {
+    if positions.length not =? 8 or dictionary.length not =? 2048 return []
+    let result:array<string> = []
+    loop index in positions {
+        if index >=? 0 and index <? dictionary.length { result.push(dictionary[index]) }
+        else return []
+    }
+    return result
+}

@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Pure reader policy over a previously checked graph. Assign integer IDs in
+# bytewise public key order. Only mutually confirmed, active links are edges.
+from p"lib/graph.dewy" import (Edge Graph Routes lookup route traverse)
+
+let Network:type = [links:Graph blocks:array<Edge> frozen:array<int64>]
+let Concerns:type = [reporters:int64 branches:int64 total:rational]
+
+let exclusions = (net:Network viewer:int64):>array<int64> => {
+    let excluded:array<int64> = net.frozen
+    loop entry in net.blocks {
+        if entry.left =? viewer { excluded.push(entry.right) }
+        if entry.right =? viewer { excluded.push(entry.left) }
+    }
+    return excluded
+}
+
+let paths = (net:Network viewer:int64):>Routes => traverse(net.links viewer exclusions(net viewer))
+
+# Remove each internal vertex on one shortest path. Any single mandatory
+# intermediary must be on that path. Use this simple oracle on small graphs.
+let gateways = (net:Network viewer:int64 subject:int64):>array<int64> => {
+    let excluded = exclusions(net viewer)
+    let direct = route(traverse(net.links viewer excluded) subject)
+    let result:array<int64> = []
+    loop v in direct {
+        if v not =? viewer and v not =? subject {
+            let alternative = traverse(net.links viewer [excluded... v])
+            if lookup(alternative.distance subject) <? 0 { result.push(v) }
+        }
+    }
+    return result
+}
+
+let can_converse = (net:Network people:array<int64>):>bool => {
+    if people.length <? 2 return false
+    let visited:array<int64> = []
+    loop viewer in people {
+        loop previous in visited { if previous =? viewer return false }
+        visited.push(viewer)
+        let available = paths(net viewer)
+        loop peer in people {
+            if lookup(available.distance peer) <? 0 return false
+        }
+    }
+    return true
+}
+
+# Read the latest, active reports about one subject. At most one contribution
+# per first hop survives. Reports relying on the subject have zero weight.
+let concerns = (net:Network viewer:int64 subject:int64 reports:array<int64>):>Concerns => {
+    let full = paths(net viewer)
+    let excluded = exclusions(net viewer)
+    excluded.push(subject)
+    let without = traverse(net.links viewer excluded)
+    let closest:array<int64> = []
+    let counted:array<bool> = []
+    loop row in net.links { closest.push(-1) counted.push(false) }
+    let reporters:int64 = 0
+    loop id in reports {
+        if id >=? 0 and id <? counted.length and not counted[id] and lookup(full.distance id) >=? 0 {
+            counted[id] = true
+            reporters += 1
+            let branch = lookup(without.first id)
+            let hops = lookup(without.distance id)
+            if branch >=? 0 and branch <? closest.length {
+                if closest[branch] <? 0 or hops <? closest[branch] { closest[branch] = hops }
+            }
+        }
+    }
+    let total:rational = 0
+    let branches:int64 = 0
+    loop hops in closest {
+        if hops >=? 0 {
+            let weight:rational = 1
+            let remaining = hops
+            loop remaining >? 1 { weight = weight / 2 remaining -= 1 }
+            total += weight
+            branches += 1
+        }
+    }
+    return [reporters=reporters branches=branches total=total]
+}

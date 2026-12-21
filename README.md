@@ -8,9 +8,13 @@ Two signatures establish that the keys made those statements. People can lie, au
 
 **Experimental v1 draft.** For small, consenting test groups with disposable identities. The relay log is public, including past links, reports and message metadata. Read the [protocol and limitations](docs/protocol.md) before using it. The design has not had an independent security review.
 
+## Implementations
+
+The [JavaScript modules](protocol/) handle signing, verification, replay and transport. A separate [pure Dewy reader](dewy/) reproduces comparison words, paths, group eligibility, required intermediaries and report weights from a checked graph. The optional interoperability test compares the two implementations. The [wire specification](docs/protocol.md) is language independent.
+
 ## Run your own relay
 
-The protocol is plain JavaScript. There is no dependency install, code generation or build. Use Node 24.12 or later for the optional SQLite relay, command-line examples and tests. A browser client only needs to serve the files in `protocol/` over HTTPS and can omit `relay.js`.
+The relay uses plain JavaScript. There is no dependency install, code generation or build. Use Node 24.12 or later for the optional SQLite relay, command-line examples and tests. A browser client only needs to serve the files in `protocol/` over HTTPS and can omit `relay.js`.
 
 ```sh
 node --test --test-concurrency=1 tests/*.test.js

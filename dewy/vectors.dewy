@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Standalone executable for cross-implementation checks. Only public fixtures.
+from p"lib/sha256.dewy" import sha256
+from p"lib/encoding.dewy" import hex_bytes
+from p"comparison.dewy" import (profile_words meeting_words)
+from p"lib/graph.dewy" import (Edge undirected route)
+from p"view.dewy" import (Network paths concerns can_converse gateways)
+
+let _edge = (i:int64 j:int64):>Edge => [left=i right=j]
+
+let _next = (@seed:int64):>int64 => {
+    seed = (seed * 16807) % 2147483647
+    return seed
+}
+
+let _graph_case = (initial:int64):>void => {
+    let seed:int64 = initial
+    let size = 6 + (_next(@seed) % 9)
+    let links:array<Edge> = []
+    let blocks:array<Edge> = []
+    let reports:array<int64> = []
+    let frozen:array<int64> = []
+    loop i in [0..size) {
+        if _next(@seed) % 17 =? 0 { frozen.push(i) }
+        if _next(@seed) % 2 =? 0 { reports.push(i) }
+        let j = i + 1
+        loop j <? size {
+            let roll = _next(@seed) % 16
+            if roll <? 4 { links.push(_edge(j i)) }
+            if roll =? 8 { blocks.push(_edge(i j)) }
+            j += 1
+        }
+    }
+    let net:Network = [links=undirected(size links) blocks=blocks frozen=frozen]
+    loop viewer in [0..size) {
+        let all = paths(net viewer)
+        let group:array<int64> = [viewer (viewer + 1) % size (viewer + 2) % size]
+        printl"links {viewer} {can_converse(net group)}"
+        loop subject in [0..size) {
+            let path = route(all subject)
+            let cuts = gateways(net viewer subject)
+            let score = concerns(net viewer subject reports)
+            printl"view {viewer} {subject} {path} {cuts} {score.reporters} {score.branches} {score.total}"
+        }
+    }
+}
+
+let main = ():>void => {
+    loop length in [0 1 2 55 56 57 63 64 65 119 120 128 129 1000] {
+        let bytes:array<uint8> = []
+        loop i in [0..length) { bytes.push(((i * 173 + 29) % 256) transmute uint8) }
+        printl"sha {length} {hex_bytes(sha256(bytes))}"
+    }
+    let a = "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o"
+    let b = "L24w4dy9VMB_BW5L6UImaVREHu6Ya-w8Ae19EoHky0g"
+    printl"profile {profile_words(a)}"
+    printl"meet {meeting_words(a b [])}"
+    printl"cut {meeting_words(b a [b])}"
+    printl"both {meeting_words(b a [b a])}"
+    loop seed in [1..17) { _graph_case(seed) }
+}
