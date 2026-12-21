@@ -3,6 +3,7 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import { canon, hash, encode, codeFor, sign, verify } from './events.js'
+import { paths, gateways, invalidate } from './routes.js'
 export { sync } from './history.js'
 export class HistoryConflict extends Error {}
 // A valid statement may have lost its context before two replicas met.
@@ -63,6 +64,7 @@ export class Network {
       (next.checkpoints[this.events.size - 1] ?? null) !== this.tip
     )
       throw new HistoryConflict('Refusing to replace an existing history.')
+    invalidate(this)
     Object.assign(this, next)
   }
   epoch(a, b) {
@@ -83,14 +85,15 @@ export class Network {
   // Paths exclude people blocked by or blocking the viewer. An optional omission
   // lets a client ask whether it would still know a reporter without the subject.
   paths(root, omit) {
-    const paths = new Map()
-    if (!this.people.has(root) || this.forks.has(root) || root === omit) return paths
-    paths.set(root, [root])
-    for (const [id, path] of paths)
-      for (const next of [...this.edges.get(id)].sort())
-        if (!paths.has(next) && next !== omit && !this.blocked(root, next))
-          paths.set(next, [...path, next])
-    return paths
+    return paths(this, root, omit)
+  }
+  canConverse(members) {
+    if (!Array.isArray(members) || members.length < 2 || new Set(members).size !== members.length)
+      return false
+    return members.every((id) => {
+      const from = this.paths(id)
+      return members.every((peer) => from.has(peer))
+    })
   }
   canMessage(from, to) {
     return from !== to && this.paths(from).has(to) && this.paths(to).has(from)
@@ -115,9 +118,7 @@ export class Network {
   }
   // Which intermediaries, individually removed, would break this path entirely?
   gateways(root, subject) {
-    return (this.paths(root).get(subject) ?? [])
-      .slice(1, -1)
-      .filter((v) => !this.paths(root, v).has(subject))
+    return gateways(this, root, subject)
   }
   async make(who, body, time) {
     if (this.forks.has(who.id))
@@ -172,6 +173,7 @@ export class Network {
     }
   }
   quarantine(e) {
+    invalidate(this)
     const a = e.author
     if (!this.forks.has(a)) {
       const sibling = [...this.events.values()].find(
@@ -286,6 +288,7 @@ export class Network {
     }
   }
   apply(e, code) {
+    if (['profile', 'cut', 'meet'].includes(e.body.type)) invalidate(this)
     const { author: a, body: b, time } = e
     switch (b.type) {
       case 'profile': {

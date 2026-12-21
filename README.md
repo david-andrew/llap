@@ -46,6 +46,8 @@ console.log(net.concerns(myPublicKey, otherPublicKey))
 cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 ```
 
+The read-only `paths(root)` view supports `size`, `get`, `has`, `keys`, `values`, `entries`, iteration, and `distance(id)` in hops. It is a snapshot. Ask for a fresh view after receiving updates. The implementation keeps a breadth-first predecessor index and materializes a path only when you read one. `net.gateways(root, person)` lists intermediaries individually necessary to reach that person. `net.canConverse(ids)` checks the view from every participant before a group exchange.
+
 ## Verify account control
 
 A profile ID is public. Someone typing it into a login form proves nothing. Use a one-time challenge and check a fresh local graph. The [working example](examples/check.js) takes the relay URL, your own trusted root key and the requesting app's HTTPS origin.
