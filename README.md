@@ -82,6 +82,8 @@ const { paths, cut, more } = reportPaths(net, viewer, subject, 'Spam')
 
 The default returns up to four paths. If `more` is true, additional routes exist. Otherwise, `cut` lists one minimum set of profiles whose removal would disconnect all those reporters. Never treat that set as a verdict on the people in it. See [reporting policy](docs/protocol.md#separate-paths-to-reporters).
 
+To show where an in-person check could help, call `reportOptions(net, viewer, subject, 'Spam')` from the same module. Each item in `candidates` identifies an existing reachable profile whose direct link would add one separate route to a reporter. Pass `{meet: candidate.id}` as the fifth argument to see those paths in `after`. If the count was truncated or the suggestion no longer helps, `after` is null. This preview never changes the network.
+
 ## Read one writer outside the graph
 
 An individual can publish a signed JSON file on any static host. Pick specific current posts on the original device. Each new file replaces the previous edition. Pass an empty list to publish just a name and bio.

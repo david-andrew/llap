@@ -38,17 +38,34 @@ function augment(graph, source, sink) {
 }
 
 export function separatePaths(net, viewer, participants, { omit, limit = 4 } = {}) {
+  return solve(net, viewer, participants, omit, limit)
+}
+
+// Reverse search in the final residual graph. A direct connection to a
+// vertex can increase the flow iff its entry can still reach the sink.
+// This includes rerouting earlier paths to a different endpoint.
+function canFinish(graph, sink) {
+  const reached = new Set([sink])
+  for (const v of reached)
+    for (const edge of graph[v]) if (graph[edge.to][edge.reverse].left > 0) reached.add(edge.to)
+  return reached
+}
+
+function solve(net, viewer, participants, omit, limit, plan) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 16)
     throw Error('Choose a route limit from 1 to 16.')
-  const allowed = net.paths(viewer, omit)
+  // For a preview, include vertices behind the omitted person. They are
+  // currently disconnected but a new direct link can make them reachable.
+  const allowed = net.paths(viewer, plan ? undefined : omit)
   const targets = new Set()
-  for (const id of participants) if (id !== viewer && allowed.has(id)) targets.add(id)
-  if (!targets.size) return { paths: [], cut: [], more: false }
+  for (const id of participants)
+    if (id !== viewer && id !== omit && allowed.has(id)) targets.add(id)
+  if (!targets.size || viewer === omit) return { paths: [], cut: [], more: false }
 
   // Split each reachable vertex into two, with unit capacity between them.
   // All other arcs exceed the search limit. Any finite minimum cut found
   // before truncation therefore consists solely of actual people.
-  const vertices = [...allowed.keys()]
+  const vertices = [...allowed.keys()].filter((id) => id !== omit)
   const index = new Map(vertices.map((id, i) => [id, i * 2]))
   const start = index.get(viewer) + 1,
     sink = vertices.length * 2
@@ -72,24 +89,46 @@ export function separatePaths(net, viewer, participants, { omit, limit = 4 } = {
     if (residual) break
     flow++
   }
-  const paths = []
-  for (const edge of graph[start]) {
-    if (paths.length === limit) break
-    if (!edge.capacity || edge.left === edge.capacity) continue
-    const path = [viewer]
-    let incoming = edge.to
-    while (incoming !== sink) {
-      path.push(vertices[incoming / 2])
-      const next = graph[incoming + 1].find((item) => item.capacity > item.left)
-      if (!next || path.length > vertices.length) throw Error('Inconsistent route index.')
-      incoming = next.to
+  function trace(count) {
+    const paths = []
+    for (const edge of graph[start]) {
+      if (paths.length === count) break
+      if (!edge.capacity || edge.left === edge.capacity) continue
+      const path = [viewer]
+      let incoming = edge.to
+      while (incoming !== sink) {
+        path.push(vertices[incoming / 2])
+        const next = graph[incoming + 1].find((item) => item.capacity > item.left)
+        if (!next || path.length > vertices.length) throw Error('Inconsistent route index.')
+        incoming = next.to
+      }
+      paths.push(path)
     }
-    paths.push(path)
+    return paths
   }
+  const paths = trace(limit)
   const cut = []
   if (residual)
     for (const [id, i] of index)
       if (id !== viewer && residual[i] !== -1 && residual[i + 1] === -1) cut.push(id)
+  if (plan && residual && flow < targets.size) {
+    const arrived = canFinish(graph, sink)
+    for (const [id, i] of index) {
+      if (allowed.distance(id) < 2 || !arrived.has(i)) continue
+      plan.candidates.push({ id, hops: allowed.distance(id), reporter: targets.has(id) })
+    }
+    plan.candidates.sort(
+      (a, b) =>
+        a.hops - b.hops ||
+        Number(b.reporter) - Number(a.reporter) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+    if (plan.candidates.some(({ id }) => id === plan.meet)) {
+      connect(graph, start, index.get(plan.meet), limit + 1)
+      if (augment(graph, start, sink)) throw Error('Inconsistent meeting preview.')
+      plan.after = trace(flow + 1)
+    }
+  }
   return { paths, cut, more: flow > limit }
 }
 
@@ -113,10 +152,21 @@ export function reviewIndex(net, viewer) {
 }
 
 export function reportPaths(net, viewer, subject, reason, limit = 4) {
+  return analyze(net, viewer, subject, reason, limit)
+}
+
+// A private projection. It has no effect on who is linked or on delivery.
+export function reportOptions(net, viewer, subject, reason, { meet, limit = 4 } = {}) {
+  const plan = { meet, candidates: [], after: null }
+  const current = analyze(net, viewer, subject, reason, limit, plan)
+  return { ...current, candidates: plan.candidates, after: plan.after }
+}
+
+function analyze(net, viewer, subject, reason, limit, plan) {
   if (!reasons.includes(reason)) throw Error('Choose one report reason.')
   if (!net.paths(viewer).has(subject)) return { paths: [], cut: [], more: false }
   const reporters = []
   for (const r of net.reports.values())
     if (r.to === subject && r.reason === reason && r.author !== viewer) reporters.push(r.author)
-  return separatePaths(net, viewer, reporters, { omit: subject, limit })
+  return solve(net, viewer, reporters, subject, limit, plan)
 }

@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Network } from '../protocol/network.js'
 import { identity } from '../protocol/events.js'
-import { separatePaths, reportPaths, reviewIndex } from '../protocol/review.js'
+import { separatePaths, reportPaths, reportOptions, reviewIndex } from '../protocol/review.js'
 
 function graph(size, edges) {
   const net = new Network()
@@ -150,4 +150,67 @@ test('reports respect blocks, withdrawals, viewer perspective and reason boundar
       .get(d.id)
       ?.some((r) => r.author === c.id),
   )
+})
+
+test('every predicted introduction matches a fresh graph on all five-person networks and reporter sets', () => {
+  const links = []
+  for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) links.push([a, b])
+  let checks = 0
+  for (let mask = 0; mask < 1 << links.length; mask++) {
+    const edges = links.filter((_, i) => mask & (1 << i))
+    const net = graph(5, edges)
+    const visible = net.paths(0)
+    if (!visible.has(4)) continue
+    for (let group = 1; group < 8; group++) {
+      const authors = [1, 2, 3].filter((i) => group & (1 << (i - 1)))
+      net.reports = new Map(authors.map((author) => [author, { author, to: 4, reason: 'Spam' }]))
+      const result = reportOptions(net, 0, 4, 'Spam')
+      const before = reportPaths(net, 0, 4, 'Spam').paths
+      assert.equal(result.paths.length, before.length)
+      for (const meet of [1, 2, 3]) {
+        const eligible = visible.has(meet) && !net.edges.get(0).has(meet)
+        const fresh = graph(5, edges.concat([[0, meet]]))
+        const after = separatePaths(fresh, 0, authors, { omit: 4 })
+        const improves = eligible && after.paths.length > before.length
+        assert.equal(
+          result.candidates.some((row) => row.id === meet),
+          improves,
+        )
+        const preview = reportOptions(net, 0, 4, 'Spam', { meet })
+        if (improves) {
+          assert.equal(preview.after.length, before.length + 1)
+          validate(fresh, authors, { ...after, paths: preview.after }, 4)
+        } else assert.equal(preview.after, null)
+        checks++
+      }
+      assert.equal(net.edges.get(0).size, edges.filter(([a]) => a === 0).length)
+    }
+  }
+  assert.ok(checks > 15000)
+})
+test('a first link can bypass the subject, but private previews exclude direct, blocked and unrelated people', () => {
+  const net = graph(8, [
+    [0, 1],
+    [0, 2],
+    [0, 3],
+    [3, 4],
+    [4, 5],
+    [0, 6],
+    [6, 7],
+  ])
+  net.reports = new Map([1, 2, 5, 7].map((author) => [author, { author, to: 3, reason: 'Spam' }]))
+  net.blocks.add('7/0')
+  const view = reportOptions(net, 0, 3, 'Spam', { meet: 4 })
+  assert.equal(view.paths.length, 2)
+  assert.deepEqual(view.candidates, [
+    { id: 4, hops: 2, reporter: false },
+    { id: 5, hops: 3, reporter: true },
+  ])
+  assert.ok(view.after.some((path) => path.join('/') === '0/4/5'))
+  assert.deepEqual(reportOptions(net, 0, 3, 'Spam', { limit: 1 }).candidates, [])
+  assert.equal(reportOptions(net, 0, 3, 'Spam', { limit: 1, meet: 5 }).after, null)
+  assert.deepEqual(reportOptions(net, 0, 3, 'Harassment').candidates, [])
+  assert.deepEqual(reportOptions(net, 3, 3, 'Spam').candidates, [])
+  assert.deepEqual(reportOptions(net, 0, 7, 'Spam').candidates, [])
+  assert.throws(() => reportOptions(net, 0, 3, 'Unknown'))
 })
