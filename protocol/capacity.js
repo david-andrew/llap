@@ -20,6 +20,10 @@ export function relaySettings(env) {
     options.maxRecords = positiveLimit(Number(env.MAX_RECORDS), 'MAX_RECORDS')
   if (env.MAX_HISTORY_BYTES !== undefined)
     options.maxHistoryBytes = positiveLimit(Number(env.MAX_HISTORY_BYTES), 'MAX_HISTORY_BYTES')
+  if (env.MAX_MEDIA_BYTES !== undefined)
+    options.maxMediaBytes = positiveLimit(Number(env.MAX_MEDIA_BYTES), 'MAX_MEDIA_BYTES')
+  if (env.MEDIA_DAYS !== undefined)
+    options.mediaDays = positiveLimit(Number(env.MEDIA_DAYS), 'MEDIA_DAYS')
   return options
 }
 const safety = (body) =>

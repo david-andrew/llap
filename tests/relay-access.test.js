@@ -5,13 +5,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { identity } from '../protocol/events.js'
+import { identity, encode } from '../protocol/events.js'
+import { prepareFileMail, openFileMail, openMail } from '../protocol/mail.js'
+import { relaySettings } from '../protocol/capacity.js'
 import { Network } from '../protocol/network.js'
 import { revokeDevice, grantDevice } from '../protocol/devices.js'
 import { relay } from '../protocol/relay.js'
@@ -21,6 +24,8 @@ import {
   invitationText,
   readRelayInvitation,
   readRelaySpace,
+  readRelayMedia,
+  MediaUnavailable,
   answerRelay,
   RelayAccess,
   RelayDenied,
@@ -29,7 +34,7 @@ import {
 const local = 'http://127.0.0.1'
 const allow = (who, name = 'Person') => ({ type: 'profile', name, box: who.box, bio: '' })
 const post = (text) => ({ type: 'post', text, topic: '', place: '' })
-async function service(t, setup) {
+async function service(t, setup, settings = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'llap-service-'))
   const file = join(dir, 'history.sqlite')
   let r
@@ -49,7 +54,7 @@ async function service(t, setup) {
   const base = local + ':' + server.address().port
   if (setup) await setup({ dir, file, base })
   const start = async () => {
-    r = await relay(file, { accessOrigin: base })
+    r = await relay(file, { ...settings, accessOrigin: base })
   }
   await start()
   async function publish(access, me, body) {
@@ -373,3 +378,156 @@ test(
     stream.close()
   },
 )
+
+const recording = {
+  mode: 'voice',
+  text: 'A message for the people in my chat.',
+  duration: 1200,
+  mime: 'audio/ogg',
+  data: encode(Uint8Array.from([79, 103, 103, 83, ...new Uint8Array(28)])),
+}
+async function withFiles(t, settings = {}) {
+  const s = await service(t, null, { maxMediaBytes: 1024, mediaDays: 7, ...settings })
+  const a = await s.fresh()
+  const b = await s.fresh()
+  const c = await s.fresh()
+  for (const [one, two] of [
+    [a, b],
+    [b, a],
+    [b, c],
+    [c, b],
+  ]) {
+    const r = await s.publish(one.access, one.me, {
+      type: 'meet',
+      to: two.me.id,
+      epoch: s.r.net.epoch(one.me.id, two.me.id),
+    })
+    assert.equal(r.status, 200)
+  }
+  const prepare = async () => {
+    const { body, upload } = await prepareFileMail(
+      s.r.net,
+      a.me,
+      [a.me.id, b.me.id],
+      recording,
+      undefined,
+      s.base,
+      7,
+    )
+    return { event: await s.r.net.make(a.me, body), ...upload }
+  }
+  const publish = (content, who = a) =>
+    who.access.request(s.base + '/v1/media', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(content),
+    })
+  return { s, a, b, c, prepare, publish }
+}
+test('temporary media shares a commit with its message and survives a restart for the original participants', async (t) => {
+  const { s, a, b, c, prepare, publish } = await withFiles(t)
+  const { base } = s
+  const page = await b.access.request(base + '/v1/events')
+  assert.match(page.headers.get('access-control-expose-headers'), /LLAP-Media/)
+  assert.deepEqual(b.access.media, { bytes: 0, byteLimit: 1024, days: 7 })
+  assert.equal((await fetch(base + '/v1/media/read', { method: 'POST' })).status, 401)
+  const before = s.r.net.events.size
+  const item = await prepare()
+  assert.equal((await publish(item, c)).status, 403)
+  assert.equal((await publish({ ...item, days: 30 })).status, 400)
+  assert.equal((await publish({ ...item, cipher: 'invalid' })).status, 400)
+  assert.equal((await publish({ ...item, url: 'https://invalid.example' })).status, 400)
+  assert.equal(
+    (await publish({ ...item, event: await s.r.net.make(a.me, post('No file')) })).status,
+    400,
+  )
+  assert.equal(s.r.net.events.size, before)
+  assert.equal(s.r.stats().mediaBytes, 0)
+  const result = await publish(item)
+  assert.equal(result.status, 200)
+  const { id } = await result.json()
+  assert.equal(s.r.net.events.size, before + 1)
+  assert.equal(s.r.stats().mediaBytes, 48)
+  assert.equal((await publish(item)).status, 200)
+  assert.equal((await publish({ ...item, cipher: encode(new Uint8Array(48)) })).status, 409)
+  assert.equal(s.r.stats().mediaFiles, 1)
+  const history = await (await c.access.request(base + '/v1/events')).text()
+  assert.ok(!history.includes(item.cipher))
+  assert.ok(!history.includes(recording.text))
+  assert.deepEqual(c.access.media, { bytes: 48, byteLimit: 1024, days: 7 })
+  await assert.rejects(c.access.readMedia(id), MediaUnavailable)
+  await s.restart()
+  const event = s.r.net.events.get(id)
+  for (const { access, me } of [a, b]) {
+    const data = await openFileMail(s.r.net, me, event, null, access)
+    assert.deepEqual(data, recording)
+  }
+  assert.ok(s.requests.every(([, url]) => !url.includes(id)))
+  const status = JSON.stringify(s.r.stats())
+  for (const secret of [recording.text, item.cipher, a.me.id, id])
+    assert.ok(!status.includes(secret))
+  const block = await s.publish(b.access, b.me, { type: 'cut', to: a.me.id, block: true })
+  assert.equal(block.status, 200)
+  await assert.rejects(a.access.readMedia(id), MediaUnavailable)
+  await assert.rejects(b.access.readMedia(id), MediaUnavailable)
+})
+
+test('a write fault or full file space leaves the signing head, history counters and file store consistent', async (t) => {
+  const { s, a, b, prepare, publish } = await withFiles(t, { maxMediaBytes: 48 })
+  const event = await prepare()
+  const before = s.r.stats()
+  const db = new DatabaseSync(s.file)
+  t.after(() => db.close())
+  db.exec(
+    "CREATE TRIGGER test_failure BEFORE INSERT ON relay_media BEGIN SELECT RAISE(ABORT,'Database unavailable'); END",
+  )
+  assert.equal((await publish(event)).status, 503)
+  assert.equal(s.r.stats().historyBytes, before.historyBytes)
+  assert.equal(s.r.stats().events, before.events)
+  assert.equal(s.r.stats().mediaBytes, 0)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM log').get().n, before.events)
+  db.exec('DROP TRIGGER test_failure')
+  const first = await publish(event)
+  assert.equal(first.status, 200)
+  const { id } = await first.json()
+  const after = s.r.stats()
+  assert.equal(after.mediaStatus, 'full')
+  const second = await prepare()
+  const refusal = await publish(second)
+  assert.equal(refusal.status, 503)
+  assert.equal((await refusal.json()).code, 'media-capacity')
+  assert.equal(s.r.stats().events, after.events)
+  assert.equal(s.r.stats().historyBytes, after.historyBytes)
+  assert.equal(s.r.stats().mediaBytes, 48)
+  assert.equal(s.r.stats().mediaCapacityStops, 1)
+  assert.equal((await publish(event)).status, 200)
+  db.prepare('UPDATE relay_media SET expires=0 WHERE event=?').run(id)
+  await assert.rejects(b.access.readMedia(id), MediaUnavailable)
+  assert.equal((await publish(event)).status, 409)
+  assert.equal(s.r.stats().mediaBytes, 0)
+  assert.equal((await publish(second)).status, 200)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM relay_media').get().n, 1)
+  await s.restart()
+  assert.equal(s.r.stats().mediaBytes, 48)
+  assert.equal((await openMail(s.r.net, b.me, s.r.net.events.get(id))).text, recording.text)
+  assert.equal((await s.publish(a.access, a.me, post('Still working.'))).status, 200)
+})
+test('media needs a configured invitation service and never accepts an unbounded retention period', async (t) => {
+  const settings = relaySettings({ MAX_MEDIA_BYTES: '1200', MEDIA_DAYS: '365' })
+  assert.deepEqual(settings, { maxMediaBytes: 1200, mediaDays: 365 })
+  await assert.rejects(relay(':memory:', settings), /invitation-only/)
+  await assert.rejects(relay(':memory:', { accessOrigin: local, mediaDays: 2 }), /MAX_MEDIA_BYTES/)
+  await assert.rejects(
+    relay(':memory:', { accessOrigin: local, mediaDays: 366, maxMediaBytes: 100 }),
+    /MEDIA_DAYS/,
+  )
+  assert.throws(() => relaySettings({ MAX_MEDIA_BYTES: '-1' }))
+  for (const days of [null, '90', 3560, 0, 1.5])
+    assert.equal(readRelayMedia(JSON.stringify({ days, bytes: 1, byteLimit: 1000 })), undefined)
+  const s = await service(t)
+  const a = await s.fresh()
+  const list = await a.access.request(s.base + '/v1/events')
+  assert.equal(list.headers.get('LLAP-Media'), null)
+  assert.equal(a.access.media, undefined)
+  assert.equal((await a.access.request(s.base + '/v1/media', { method: 'POST' })).status, 404)
+})

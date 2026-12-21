@@ -63,6 +63,14 @@ node examples/invitation.js --remove-profile data/group/history.sqlite https://r
 
 For a custom client, parse a link locally with [readRelayInvitation](protocol/relay-access.js). Display the actual service origin and wait for consent. Keep a durable copy of the identity before redeeming an invitation. Use `new RelayAccess(origin, me)`, `await access.connect(invitation)` on first use and `await access.connect()` on later visits. Pass the access object as the second argument to `new RelayView(origin, access)`. Use `access.request` for the signed submission and `access.watch(changed, paused)` to listen for update counts. Call `access.close()` on lock. The [transport extension](docs/protocol.md#invitation-only-service-access) is optional.
 
+### Keep pictures and recordings out of the shared history
+
+For an invitation-only group, add `MAX_MEDIA_BYTES=67108864 MEDIA_DAYS=90` to the service environment to offer [separate storage for encrypted files](docs/protocol.md#temporary-media-on-an-invitation-only-service). The example allows 64 MiB of encrypted file bytes across the group and 90 days per file. The feature is off by default. Choose 1–365 days. Changes apply to future files. Keep the limit configured on restart. A full file store leaves ordinary text and safety actions available within their own limits.
+
+The service can see the file size, message ID and retrieval requests. Expired bytes stop being served immediately. The reference service cleans up expired rows on startup, on successful file writes and hourly. SQLite, backups and recipients can retain copies. Leave extra disk space for database overhead, transaction files and backups. `REPORT_SECONDS` includes file counts, space, rejected writes and cleanup failures when enabled.
+
+Clients can inspect `access.media` after refreshing. After sender review, call `prepareFileMail(net, me, members, data, reviewedSlots, access.origin, days)` from [mail.js](protocol/mail.js). Sign the returned `body` normally and post `{event, ...upload}` to `/v1/media` through `access.request`. To show the description, use `openMail`. To fetch on request, call `openFileMail(net, me, event, retainedKey, access, signal)`. Never send the file key separately. Readers need the service and a compatible app. A profile backup alone carries the description and key.
+
 ### Start a new relay from a browser network
 
 **Serving the database makes the entire signed history available to anyone who can reach the relay.** This includes old links, removals, reports, blocks, posts and encrypted mail addresses. Keep the database and input file outside the web root. Review what you are about to share with the people involved. Never use a backup as an update.

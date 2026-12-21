@@ -5,6 +5,7 @@
 import { canon, utf, encode, decode } from './events.js'
 import { literal, matches, id, instant, signature } from './fields.js'
 import { parseJson, readResponse } from './codec.js'
+import { storageDays, storedCipher } from './media.js'
 
 // An invitation grants access to one service. It is never a graph event.
 export const invitationPrefix = 'llap:join:1:'
@@ -131,23 +132,20 @@ async function body(response) {
 // Advisory only. A service can be over a lowered limit, report stale numbers
 // or omit the extension. Never let this affect record or access checks.
 const positive = (x) => Number.isSafeInteger(x) && x > 0
-export function readRelaySpace(text) {
+function estimate(text, fields) {
   if (typeof text !== 'string' || text.length > 512) return
   try {
     const space = parseJson(text, 512)
-    if (
-      matches(space, {
-        bytes: instant,
-        byteLimit: positive,
-        records: instant,
-        recordLimit: positive,
-      })
-    )
+    if (matches(space, { bytes: instant, byteLimit: positive, ...fields }))
       return Object.freeze(space)
   } catch {
     // An unreadable header means no estimate.
   }
 }
+export const readRelaySpace = (text) => estimate(text, { records: instant, recordLimit: positive })
+export const readRelayMedia = (text) => estimate(text, { days: storageDays })
+
+export class MediaUnavailable extends Error {}
 
 // Short-lived bearer credentials are memory-only. Use a new access object per
 // unlocked profile and origin. Never sign because an unknown URL returned 401.
@@ -158,6 +156,7 @@ export class RelayAccess {
   #renewAt = 0
   #pending
   #space
+  #media
   #lifetime = new AbortController()
   constructor(origin, me) {
     if (!accessOrigin(origin)) throw Error('Choose a secure relay address.')
@@ -172,6 +171,9 @@ export class RelayAccess {
   }
   get space() {
     if (!this.#lifetime.signal.aborted) return this.#space
+  }
+  get media() {
+    if (!this.#lifetime.signal.aborted) return this.#media
   }
   async #login(code, signal) {
     const init = { ...sameOrigin, signal }
@@ -223,7 +225,9 @@ export class RelayAccess {
       destination.username ||
       destination.password ||
       destination.hash ||
-      !['/v1/events', '/v1/updates', '/v1/invitations'].includes(destination.pathname)
+      !['/v1/events', '/v1/updates', '/v1/invitations', '/v1/media', '/v1/media/read'].includes(
+        destination.pathname,
+      )
     )
       throw unavailable()
     const signals = [this.#lifetime.signal]
@@ -235,13 +239,33 @@ export class RelayAccess {
       const headers = new Headers(init.headers)
       headers.set('Authorization', 'Bearer ' + current.token)
       const result = await fetch(destination, { ...init, ...sameOrigin, headers, signal })
-      if (result.ok && destination.pathname === '/v1/events' && (init.method ?? 'GET') === 'GET')
+      if (result.ok && destination.pathname === '/v1/events' && (init.method ?? 'GET') === 'GET') {
         this.#space = readRelaySpace(result.headers.get('LLAP-Space'))
+        this.#media = readRelayMedia(result.headers.get('LLAP-Media'))
+      }
       if (result.status !== 401) return result
       void result.body?.cancel().catch(() => {})
       if (current === this.#session) this.#session = undefined
     }
     throw unavailable()
+  }
+  async readMedia(event, signal) {
+    if (!id(event)) throw Error('Choose a message with a file.')
+    const signals = [AbortSignal.timeout(15_000)]
+    if (signal) signals.push(signal)
+    const result = await this.request(this.#origin + '/v1/media/read', {
+      ...post({ id: event }),
+      signal: AbortSignal.any(signals),
+    })
+    if (!result.ok) {
+      void result.body?.cancel().catch(() => {})
+      if (result.status === 404)
+        throw new MediaUnavailable('This file is unavailable. It may have expired.')
+      throw Error('Couldn’t load the file. Check the connection and try again.')
+    }
+    const payload = await readResponse(result, 240 * 1024)
+    if (!matches(payload, { cipher: storedCipher })) throw Error('Unexpected file response.')
+    return payload.cipher
   }
   async invite(signal) {
     const signals = [AbortSignal.timeout(15000)]

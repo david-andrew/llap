@@ -12,6 +12,7 @@ import { id, matches } from './fields.js'
 import { unpack } from './transfer.js'
 import { sourceAddress, sourceStore } from './sources.js'
 import { accessStore } from './access-store.js'
+import { mediaStore, MediaLimit, readUpload } from './media-store.js'
 import {
   HistoryLimit,
   historyBudget,
@@ -28,7 +29,7 @@ export async function relay(file, options) {
     'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
   )
   const net = new Network()
-  let sources, access
+  let sources, access, media
   try {
     access = accessStore(db, net, options?.accessOrigin)
     sources = sourceStore(db, net)
@@ -39,6 +40,7 @@ export async function relay(file, options) {
         throw Error('Stored event ID or position mismatch.')
       budget.restore(String(row.wire))
     }
+    media = mediaStore(db, net, options)
   } catch (error) {
     db.close()
     throw error
@@ -62,6 +64,7 @@ export async function relay(file, options) {
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
       events: net.events.size,
       ...budget.stats(net.events.size),
+      ...media?.stats(),
       subscribers: listeners.size,
       peakSubscribers,
       maxSubscribers,
@@ -160,13 +163,19 @@ export async function relay(file, options) {
       const handshake =
         access && (route === 'POST /v1/access/session' || route === 'POST /v1/access/challenge')
       const invitation = access && route === 'POST /v1/invitations'
+      const upload = media && route === 'POST /v1/media'
+      const download = media && route === 'POST /v1/media/read'
       let session
       if (access) {
         if (
           req.method === 'OPTIONS' &&
-          ['/v1/updates', '/v1/access/challenge', '/v1/access/session', '/v1/invitations'].includes(
-            url.pathname,
-          )
+          ([
+            '/v1/updates',
+            '/v1/access/challenge',
+            '/v1/access/session',
+            '/v1/invitations',
+          ].includes(url.pathname) ||
+            (media && ['/v1/media', '/v1/media/read'].includes(url.pathname)))
         )
           return send(204)
         if (!handshake) {
@@ -181,7 +190,11 @@ export async function relay(file, options) {
         if (access) {
           const records = net.events.size
           const { historyBytes, ordinaryBytes, ordinaryRecords } = budget.stats(records)
-          res.setHeader('Access-Control-Expose-Headers', 'LLAP-Space')
+          res.setHeader(
+            'Access-Control-Expose-Headers',
+            media ? 'LLAP-Space, LLAP-Media' : 'LLAP-Space',
+          )
+          if (media) res.setHeader('LLAP-Media', JSON.stringify(media.report()))
           res.setHeader(
             'LLAP-Space',
             JSON.stringify({
@@ -199,7 +212,7 @@ export async function relay(file, options) {
           return send(503, { error: 'This relay is busy. Try again later.' })
         return stream(res, session)
       }
-      if (route !== 'POST /v1/events' && !handshake && !invitation)
+      if (route !== 'POST /v1/events' && !handshake && !invitation && !upload && !download)
         return send(404, { error: 'Unknown relay operation.' })
       if (!allowed(session?.owner ?? req.socket.remoteAddress))
         return send(429, { error: 'Take a moment and try again in a minute.' })
@@ -211,7 +224,7 @@ export async function relay(file, options) {
       if (inFlight >= maxSubmissions)
         return send(503, { error: 'This relay is busy. Try again later.' })
       const tooLarge = () => send(413, { error: 'Record too large.' })
-      const limit = handshake || invitation ? 4096 : maxWireBytes
+      const limit = handshake || invitation || download ? 4096 : maxWireBytes
       if (Number(req.headers['content-length']) > limit) return tooLarge()
       inFlight++
       peakInFlight = Math.max(peakInFlight, inFlight)
@@ -236,9 +249,16 @@ export async function relay(file, options) {
             return send(403, { error: 'Check your relay access.' })
           }
         }
-        if (access && !access.permits(session, body))
+        if (download) {
+          if (!access.valid(session)) return send(403, { error: 'Check your relay access.' })
+          const file = media.read(session.owner, body)
+          if (!file) return send(404, { error: 'This file is unavailable.' })
+          return send(200, file)
+        }
+        const { event, bytes } = upload ? readUpload(body, media.days) : { event: body }
+        if (access && !access.permits(session, event))
           return send(403, { error: 'Post from your own active device.' })
-        const id = await append(body, true, session)
+        const id = await append(event, true, session, bytes)
         submitted++
         return send(200, { id })
       } finally {
@@ -248,6 +268,8 @@ export async function relay(file, options) {
       if (res.headersSent) return res.end()
       if (err instanceof HistoryLimit)
         return send(503, { code: 'history-capacity', error: err.message })
+      if (err instanceof MediaLimit)
+        return send(503, { code: 'media-capacity', error: err.message })
       const status = err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
       return send(status, {
         error:
@@ -262,7 +284,7 @@ export async function relay(file, options) {
   const app = createServer({ requestTimeout: 30000, headersTimeout: 12000 }, handle)
   app.maxConnections = 320
   class StorageError extends Error {}
-  async function append(input, fresh, session) {
+  async function append(input, fresh, session, bytes) {
     let inserted = false
     const event = await net.ingest(input, fresh, (e) => {
       if (access && !access.permits(session, e)) throw Error('Relay access changed while saving.')
@@ -270,14 +292,21 @@ export async function relay(file, options) {
       try {
         // The row number is part of the write condition. A second process
         // using a stale in-memory graph cannot append over an unseen update.
-        const result = add.run(net.events.size + 1, e.id, change.rows[0])
-        if (result.changes !== 1) throw Error('No record stored.')
+        const storeEvent = () => {
+          const result = add.run(net.events.size + 1, e.id, change.rows[0])
+          if (result.changes !== 1) throw Error('No record stored.')
+        }
+        if (bytes) media.save(e, bytes, storeEvent)
+        else storeEvent()
         change.commit()
         inserted = true
-      } catch {
+      } catch (error) {
+        if (error instanceof MediaLimit) throw error
         throw new StorageError('Your change could not be saved. Retry after checking the relay.')
       }
     })
+    if (!inserted && bytes && (!access.permits(session, event) || !media.matches(event, bytes)))
+      throw new HistoryConflict('This record already exists without a matching current file.')
     if (inserted) notice()
     return event.id
   }
@@ -382,6 +411,7 @@ export async function relay(file, options) {
     initialize,
     close: () => {
       for (const res of listeners.keys()) res.end()
+      media?.close()
       db.close()
     },
   }

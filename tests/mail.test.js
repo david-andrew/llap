@@ -4,6 +4,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createDecipheriv, createHash } from 'node:crypto'
 import { Network, wireOf } from '../protocol/network.js'
 import { identity, encode, utf } from '../protocol/events.js'
 import { sealEnvelope } from '../protocol/envelope.js'
@@ -11,6 +12,8 @@ import { grantDevice, revokeDevice } from '../protocol/devices.js'
 import {
   prepareMail,
   openMail,
+  prepareFileMail,
+  openFileMail,
   messageKeyForSync,
   conversationId,
   roster,
@@ -78,6 +81,134 @@ const photo = {
   alt: 'A pair of painted gates',
   data: encoded([255, 216, 255], maxAttachmentBytes, [255, 217]),
 }
+test('a temporary file keeps the key inside the conversation and its bytes out of every log', async () => {
+  const { net, a, b, c, d, group, device } = await people()
+  const origin = 'https://relay.example'
+  const payload = { ...photo, group: 'Walkers', text: 'Leaflet for tomorrow.' }
+  const first = await prepareFileMail(net, a, group, payload, undefined, origin, 90)
+  const second = await prepareFileMail(net, a, group, payload, undefined, origin, 90)
+  assert.notEqual(first.upload.cipher, second.upload.cipher)
+  const event = await send(net, a, first.body)
+  const packet = JSON.stringify({ event: wireOf(event), ...first.upload })
+  const metadata = await openMail(net, c, event)
+  assert.equal(metadata.data, undefined)
+  assert.ok(Object.isFrozen(metadata.file))
+  assert.equal(metadata.file.days, 90)
+  assert.equal(metadata.file.bytes, maxAttachmentBytes)
+  assert.equal(metadata.alt, payload.alt)
+  // Decode with the documented byte order and a separate Node cipher API.
+  const service = createHash('sha256')
+    .update('llap.media.service.v1\n' + origin)
+    .digest('base64url')
+  const aad = JSON.stringify({
+    author: a.id,
+    bytes: maxAttachmentBytes,
+    days: 90,
+    members: [...group].sort(),
+    mime: payload.mime,
+    service,
+  })
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    Buffer.from(metadata.file.key, 'base64url'),
+    Buffer.from(metadata.file.iv, 'base64url'),
+  )
+  const cipher = Buffer.from(first.upload.cipher, 'base64url')
+  decipher.setAAD(Buffer.from('llap.media.v1\n' + aad))
+  decipher.setAuthTag(cipher.subarray(-16))
+  assert.equal(
+    Buffer.concat([decipher.update(cipher.subarray(0, -16)), decipher.final()]).toString(
+      'base64url',
+    ),
+    payload.data,
+  )
+  assert.ok(JSON.stringify(wireOf(event)).length < 3000)
+  for (const secret of [
+    metadata.file.key,
+    metadata.file.service,
+    origin,
+    payload.data,
+    payload.alt,
+    payload.text,
+    payload.mime,
+  ])
+    assert.ok(!packet.includes(secret))
+  assert.deepEqual(Object.keys(first.upload).sort(), ['cipher', 'days'])
+  let reads = 0
+  const access = {
+    origin,
+    async readMedia(id) {
+      reads++
+      assert.equal(id, event.id)
+      return first.upload.cipher
+    },
+  }
+  const read = (who, service = access, key) => openFileMail(net, who, event, key, service)
+  await assert.rejects(read(d))
+  await assert.rejects(read(c, { ...access, origin: 'https://another.example' }))
+  const phone = await device(b)
+  await assert.rejects(read(phone))
+  assert.equal(reads, 0)
+  for (const person of [a, b, c]) assert.deepEqual(await read(person), payload)
+  const retained = await messageKeyForSync(net, b, event)
+  assert.deepEqual(await read(phone, access, retained), payload)
+  await assert.rejects(read(b, { origin, readMedia: () => second.upload.cipher }))
+  await assert.rejects(read(b, { origin, readMedia: () => first.upload.cipher.slice(40) }))
+  await send(net, b, revokeDevice(net, phone.grant))
+  await assert.rejects(read(phone, access, retained))
+  assert.equal(reads, 4)
+  await assert.rejects(
+    read(b, {
+      origin,
+      async readMedia() {
+        await send(net, c, { type: 'cut', to: a.id, block: true })
+        return first.upload.cipher
+      },
+    }),
+    /unavailable/,
+  )
+})
+test('a temporary voice note needs a complete descriptor and the reviewed device list', async () => {
+  const { net, a, b, device, group, sendText } = await people()
+  const origin = 'https://relay.example'
+  const make = (media, days = 1, slots) =>
+    prepareFileMail(net, a, group, media, slots, origin, days)
+  for (const days of [0, 366, 1.5, '90']) await assert.rejects(make(clip, days))
+  for (const data of [note, { ...clip, mime: 'text/html' }, { ...clip, data: 'bogus' }])
+    await assert.rejects(make(data))
+  const before = audienceSlots(net, group)
+  const phone = await device(b)
+  await assert.rejects(make(clip, 30, before), /device list/)
+  const { body, upload } = await make(clip, 30)
+  const event = await send(net, a, body)
+  const data = await openMail(net, b, event)
+  await assert.rejects(make(data))
+  for (const diff of [
+    { v: 2 },
+    { iv: a.id },
+    { bytes: 11 },
+    { days: -1 },
+    { key: 'hidden' },
+    { source: origin },
+  ])
+    await assert.rejects(sendText(b, group, { ...data, file: { ...data.file, ...diff } }))
+  await assert.rejects(sendText(b, group, { ...data, data: clip.data }))
+  const denied = new AbortController()
+  denied.abort()
+  let reads = 0
+  const access = {
+    origin,
+    readMedia: () => {
+      reads++
+      return upload.cipher
+    },
+  }
+  await assert.rejects(openFileMail(net, phone, event, null, access, denied.signal))
+  assert.equal(reads, 0)
+  assert.deepEqual(await openFileMail(net, phone, event, null, access), clip)
+  const different = await sendText(b, group, data)
+  await assert.rejects(openFileMail(net, a, different, null, access))
+})
 test('photos and short recordings share the same private roster and history controls as text', async () => {
   const { net, a, b, c, d, device, sendText, group } = await people()
   const sent = await sendText(c, group, { ...photo, group: 'Walkers' })

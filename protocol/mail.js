@@ -7,11 +7,11 @@ import { utf, parseJson } from './codec.js'
 import { sealEnvelope, unseal, retainKey } from './envelope.js'
 import { canSign, archivedGrant } from './devices.js'
 import { recipientSlots, audienceSlots, checkAudience } from './audience.js'
-export { recipientSlots }
+import { maxAttachmentBytes, mediaReference, sealMedia, unsealMedia } from './media.js'
+export { recipientSlots, maxAttachmentBytes }
 
 export const maxMembers = 8
 export const maxLetter = 64000
-export const maxAttachmentBytes = 168 * 1024
 export const maxVoiceMs = 30_000
 const byteLimit = 256 * 1024
 const context = (author, members) => ({ purpose: 'mail', author, members })
@@ -27,7 +27,12 @@ const signatures = new Map([
 // This checks only the declared container. A reader must still treat the
 // content, claimed duration and decoded dimensions as untrusted.
 function attachment(data) {
-  const shared = { text: string(2000), data: string(Math.ceil((maxAttachmentBytes * 4) / 3)) }
+  const shared = {
+    text: string(2000),
+    ...(data && Object.hasOwn(data, 'file')
+      ? { file: mediaReference }
+      : { data: string(Math.ceil((maxAttachmentBytes * 4) / 3)) }),
+  }
   if (
     !matches(
       data,
@@ -51,6 +56,7 @@ function attachment(data) {
     )
   )
     return false
+  if (data.file) return true
   const bytes = decode(data.data)
   if (bytes.length < 12 || bytes.length > maxAttachmentBytes) return false
   const offset = data.mime === 'audio/mp4' ? 4 : 0
@@ -91,6 +97,20 @@ export async function prepareMail(net, me, members, data, expected) {
   checkAudience(net, audience, initial)
   if (!canSign(net, me) || !net.canConverse(audience)) throw Error('Check the connection again.')
   return { type: 'mail', members: audience, box }
+}
+
+// Only upload the cipher and day count beside the signed event. The file
+// reference, including its key, goes through prepareMail once, never in clear.
+export async function prepareFileMail(net, me, members, data, expected, origin, days) {
+  const audience = roster(members)
+  const slots = expected === undefined ? audienceSlots(net, audience) : [...expected]
+  checkAudience(net, audience, slots)
+  const draft = validMail(structuredClone(data), audience)
+  if (!draft.data || !audience.includes(me.id) || !net.canConverse(audience) || !canSign(net, me))
+    throw Error('Choose a photo or voice note in a current conversation.')
+  const { message, upload } = await sealMedia(me.id, audience, draft, origin, days)
+  const body = await prepareMail(net, me, audience, message, slots)
+  return { body, upload }
 }
 
 // A fresh send must cover exactly all current devices. A historical replay
@@ -135,7 +155,22 @@ export async function openMail(net, me, e, retained) {
   const bytes = await unseal(context(e.author, members), box, me, retained)
   const decoded = validMail(parseJson(bytes, byteLimit), members)
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  if (decoded.file) Object.freeze(decoded.file)
   return Object.freeze(decoded)
+}
+export async function openFileMail(net, me, e, retained, access, signal) {
+  const data = await openMail(net, me, e, retained)
+  if (!data.file || !access) throw Error('This file needs the original conversation service.')
+  const current = () => {
+    signal?.throwIfAborted()
+    if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  }
+  const file = await unsealMedia(e.author, e.body.members, data, access.origin, () => {
+    current()
+    return access.readMedia(e.id, signal)
+  })
+  current()
+  return Object.freeze(validMail(file, e.body.members))
 }
 export async function messageKeyForSync(net, me, e) {
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
