@@ -124,6 +124,10 @@ Use [rendezvous.js](protocol/rendezvous.js) with an explicitly selected room ser
 
 The [call controls](protocol/call.js) validate a temporary invitation for an exact roster of devices. Use them only over authenticated live channels. Media stays on the peer connections. Check current links and obtain local consent before turning on the microphone or camera. See the [call sequence](docs/protocol.md#calls).
 
+## Introduce two original devices
+
+The [one-scan meeting](docs/protocol.md#one-scan-meetings) extension uses short, signed invitations even when the history is too large for a QR code. Use [encounter.js](protocol/encounter.js) for the comparison, two approvals and signed history merge. [rendezvous.js](protocol/rendezvous.js) supplies a data-only room. Its address is separate from live messaging. The user must see who is asking, compare the words in person and agree to share the full public record. A signed invitation alone never establishes a link.
+
 ## Keep one identity on multiple devices
 
 Use [pairing.js](protocol/pairing.js) to [pair two devices](docs/protocol.md#pair-a-new-device) and exchange encrypted updates. Show the words on both screens before granting access and again before accepting an approval. A private update can include selected application data. Keep passphrases and long-term private keys on the device that created them.

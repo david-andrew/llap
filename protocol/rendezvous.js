@@ -5,6 +5,7 @@
 // Optional WebRTC transport for a Sloppy-compatible room server. Applications
 // choose the service, user consent, ICE servers, limits and reconnection policy.
 import { handshake, permitted, roomFor, slotOf } from './live.js'
+import { encounterHandshake } from './encounter.js'
 import { id } from './fields.js'
 const game = 'llap-v1'
 const chunkSize = 3400,
@@ -114,7 +115,7 @@ async function describe(pc) {
     })
   return pc.localDescription.sdp
 }
-function exchange(net, me, auth, guest, options, send, finish) {
+function exchange(auth, guest, options, send, finish) {
   let pc,
     channel,
     active = true,
@@ -123,7 +124,7 @@ function exchange(net, me, auth, guest, options, send, finish) {
     confirmed = !guest
   const reassemble = assemble()
   const deadline = setTimeout(() => stop('timeout'), 30000)
-  const valid = () => active && permitted(net, me, auth.peer?.slot) && options.allow(auth.peer)
+  const valid = () => active && auth.allowed() && options.allow(auth.peer)
   function stop(reason) {
     if (!active) return
     active = false
@@ -144,6 +145,7 @@ function exchange(net, me, auth, guest, options, send, finish) {
     // Otherwise "gone" could race the answer on the signaling connection.
     if (!guest) channel.send('llap-ready')
     const connection = { pc, channel, peer: auth.peer, outgoing: guest }
+    if (auth.dataOnly) connection.meeting = auth.meeting
     pc.onconnectionstatechange =
       channel.onopen =
       channel.onmessage =
@@ -160,7 +162,11 @@ function exchange(net, me, auth, guest, options, send, finish) {
   function connect() {
     check()
     pc = new RTCPeerConnection({ iceServers: options.iceServers ?? [] })
-    channel = pc.createDataChannel('llap/1', { negotiated: true, id: 0, ordered: true })
+    channel = pc.createDataChannel(auth.dataOnly ? 'llap-meet/1' : 'llap/1', {
+      negotiated: true,
+      id: 0,
+      ordered: true,
+    })
     channel.binaryType = 'arraybuffer'
     channel.onopen = opened
     if (guest)
@@ -187,11 +193,13 @@ function exchange(net, me, auth, guest, options, send, finish) {
       if (guest) {
         connect()
         await pc.setRemoteDescription({ type: 'offer', sdp })
+        if (auth.dataOnly && pc.getTransceivers().length) throw Error('Expected data only.')
         for (const x of pc.getTransceivers()) x.direction = 'sendrecv'
         output(await auth.write(await describe(pc)))
       } else if (!pc) {
         connect()
-        for (const kind of ['audio', 'video']) pc.addTransceiver(kind, { direction: 'sendrecv' })
+        if (!auth.dataOnly)
+          for (const kind of ['audio', 'video']) pc.addTransceiver(kind, { direction: 'sendrecv' })
         output(await auth.write(await describe(pc)))
         return
       } else await pc.setRemoteDescription({ type: 'answer', sdp })
@@ -229,8 +237,15 @@ function checkOptions(options) {
   if (options.signal?.aborted) throw Error('Connection cancelled.')
 }
 export async function listen(net, me, key, options) {
-  if (!id(key)) throw Error('Create a local room key first.')
   const room = await roomFor(slotOf(me))
+  return hostRoom(game, room, key, () => handshake(net, me), options)
+}
+export async function hostMeeting(net, me, ticket, key, options) {
+  const room = await roomFor(ticket.room)
+  return hostRoom('llap-meet', room, key, () => encounterHandshake(net, me, ticket), options)
+}
+function hostRoom(game, room, key, authenticate, options) {
+  if (!id(key)) throw Error('Create a local room key first.')
   checkOptions(options)
   const pending = new Map()
   const finish = (guest, reason) => {
@@ -256,15 +271,13 @@ export async function listen(net, me, key, options) {
       if (!/^[0-9]{1,16}$/.test(g)) return
       if (type === 'guest') {
         if (pending.has(g)) return
-        if (pending.size >= 12) {
+        if (pending.size >= (game === 'llap-meet' ? 2 : 12)) {
           ws.send('done ' + g)
           options.failed?.('busy')
           return
         }
         const entry = exchange(
-          net,
-          me,
-          handshake(net, me),
+          authenticate(),
           false,
           options,
           (packet) => ws.send('invite ' + g + ' ' + packet),
@@ -284,6 +297,18 @@ export async function listen(net, me, key, options) {
 export async function dial(net, me, slot, options) {
   if (!permitted(net, me, slot)) throw Error('No current path to this device.')
   const room = await roomFor(slot)
+  return joinRoom(game, room, (challenge) => handshake(net, me, slot, challenge), options)
+}
+export async function joinMeeting(net, me, ticket, other, options) {
+  const room = await roomFor(other.room)
+  return joinRoom(
+    'llap-meet',
+    room,
+    (challenge) => encounterHandshake(net, me, ticket, other, challenge),
+    options,
+  )
+}
+function joinRoom(game, room, authenticate, options) {
   checkOptions(options)
   let entry,
     closed = false
@@ -305,16 +330,8 @@ export async function dial(net, me, slot, options) {
       if (type !== 'invite') return
       if (!entry) {
         if (!data?.startsWith('hello.')) return finish('invalid')
-        const auth = handshake(net, me, slot, data.slice(6))
-        entry = exchange(
-          net,
-          me,
-          auth,
-          true,
-          options,
-          (packet) => ws.send('reply ' + packet),
-          finish,
-        )
+        const auth = authenticate(data.slice(6))
+        entry = exchange(auth, true, options, (packet) => ws.send('reply ' + packet), finish)
         entry.start()
       } else entry.accept(data)
     },

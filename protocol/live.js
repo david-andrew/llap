@@ -52,18 +52,18 @@ export async function roomFor(slot) {
 
 // Make the target slot implicit on the rendezvous wire. The recipient inserts
 // it locally before authenticating the envelope.
-async function seal(peer, statement) {
+export async function sealSignal(peer, statement, purpose = context) {
   const bytes = utf(canon(statement))
   if (bytes.length > signalBytes) throw Error('Connection description is too large.')
-  const { keys, ...box } = await sealEnvelope(context, [[peer.slot, peer.box]], bytes)
+  const { keys, ...box } = await sealEnvelope(purpose, [[peer.slot, peer.box]], bytes)
   return encode(utf(canon({ ...box, wrapped: keys[0].wrapped })))
 }
-async function open(me, packet) {
+export async function openSignal(me, packet, purpose = context) {
   if (!string(124000, true)(packet)) throw Error('Invalid signal size.')
   const data = parseJson(decode(packet), 91000)
   if (!matches(data, signalShape)) throw Error('Incomplete connection signal.')
   const { wrapped, ...box } = data
-  const bytes = await unseal(context, { ...box, keys: [{ slot: slotOf(me), wrapped }] }, me)
+  const bytes = await unseal(purpose, { ...box, keys: [{ slot: slotOf(me), wrapped }] }, me)
   return parseJson(bytes, signalBytes)
 }
 
@@ -109,9 +109,9 @@ export function handshake(net, me, target = null, challenge = null) {
         const data = { v: 1, kind, from: slotOf(me), to: target, first, second, prior, sdp: input }
         if (!matches(data, fields)) throw Error('Invalid connection description.')
         record = await signed('live', me, data)
-        packet = await seal(endpoint(net, target), record)
+        packet = await sealSignal(endpoint(net, target), record)
       } else {
-        record = await open(me, input)
+        record = await openSignal(me, input)
         if (
           !matches(record, { ...fields, sig: signature }) ||
           record.to !== slotOf(me) ||
@@ -137,6 +137,7 @@ export function handshake(net, me, target = null, challenge = null) {
   }
   return Object.freeze({
     challenge: first,
+    allowed: () => !!target && permitted(net, me, target),
     get peer() {
       return target ? endpoint(net, target) : undefined
     },
