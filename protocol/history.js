@@ -2,10 +2,13 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-import { maxBatch, readResponse } from './codec.js'
+import { maxBatch, maxBundleBytes, maxPageBytes, readResponse, TransferLimit } from './codec.js'
 import { wireOf } from './network.js'
 
-export async function fetchPage(base, cursor) {
+export function fetchPage(base, cursor) {
+  return readPage(base, cursor, { remaining: maxPageBytes })
+}
+async function readPage(base, cursor, budget) {
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw Error('Invalid starting position.')
   const response = await fetch(base.replace(/\/$/, '') + '/v1/events?after=' + cursor, {
     cache: 'no-store',
@@ -14,7 +17,11 @@ export async function fetchPage(base, cursor) {
     redirect: 'error',
     signal: AbortSignal.timeout(12000),
   })
-  const page = await readResponse(response)
+  const page = await readResponse(
+    response,
+    Math.min(maxPageBytes, budget.remaining),
+    (n) => (budget.remaining -= n),
+  )
   if (
     !page ||
     !Array.isArray(page.events) ||
@@ -30,15 +37,33 @@ export async function fetchPage(base, cursor) {
 
 // Verify all pages against an isolated view. Publish one coherent result, even
 // if a late signature, dependency or history checkpoint is invalid.
-export async function sync(net, base = '', cursor = 0, onEvent) {
+export async function sync(
+  net,
+  base = '',
+  cursor = 0,
+  onEvent,
+  { maxBytes = maxBundleBytes } = {},
+) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+    throw Error('Choose a positive byte limit for one refresh.')
+  const budget = { remaining: maxBytes }
   const start = net.events.size
   if (cursor !== start) throw Error('Use a cursor from the same relay and graph.')
   const next = net.copy()
   const records = []
   for (;;) {
-    const page = await fetchPage(base, cursor)
+    if (!budget.remaining) throw new TransferLimit('This relay update exceeds the refresh limit.')
+    let page
+    try {
+      page = await readPage(base, cursor, budget)
+    } catch (error) {
+      if (error instanceof TransferLimit && budget.remaining < maxPageBytes)
+        throw new TransferLimit('This relay update exceeds the refresh limit.')
+      throw error
+    }
     if (page.previous !== next.tip) throw Error('The relay history changed. Keep your local copy.')
-    if (records.length + page.events.length > maxBatch) throw Error('Too many events for one sync.')
+    if (records.length + page.events.length > maxBatch)
+      throw new TransferLimit('Too many events for one sync.')
     for (const wire of page.events) {
       const prior = next.events.size
       const e = await next.replay(wire)

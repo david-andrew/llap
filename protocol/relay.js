@@ -6,11 +6,20 @@ import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { Network, wireOf, sync, HistoryConflict } from './network.js'
+import { Network, sync, HistoryConflict } from './network.js'
 import { parseJson, maxWireBytes } from './codec.js'
 import { sourceAddress, sourceStore } from './sources.js'
+import {
+  HistoryLimit,
+  historyBudget,
+  maxSubscribers,
+  maxSubmissions,
+  relaySettings,
+  positiveLimit,
+} from './capacity.js'
 
-export async function relay(file) {
+export async function relay(file, options) {
+  const budget = historyBudget(options)
   const db = new DatabaseSync(file)
   db.exec(
     'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
@@ -24,6 +33,7 @@ export async function relay(file) {
       const e = await net.replay(parseJson(String(row.wire)))
       if (e.id !== row.id || row.n !== net.events.size)
         throw Error('Stored event ID or position mismatch.')
+      budget.restore(String(row.wire))
     }
   } catch (error) {
     db.close()
@@ -38,6 +48,8 @@ export async function relay(file) {
     pulls = 0,
     failedPulls = 0,
     imported = 0,
+    peakSubscribers = 0,
+    peakInFlight = 0,
     inFlight = 0
   const startedAt = Date.now()
   function stats() {
@@ -45,7 +57,12 @@ export async function relay(file) {
       startedAt,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
       events: net.events.size,
+      ...budget.stats(net.events.size),
       subscribers: listeners.size,
+      peakSubscribers,
+      maxSubscribers,
+      peakInFlight,
+      maxSubmissions,
       submitted,
       rejected,
       pulls,
@@ -64,6 +81,7 @@ export async function relay(file) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
     res.write('data: ' + net.events.size + '\n\n')
     listeners.add(res)
+    peakSubscribers = Math.max(peakSubscribers, listeners.size)
     const heartbeat = setInterval(() => {
       if (!res.write(': keepalive\n\n')) res.end()
     }, 25000)
@@ -133,7 +151,7 @@ export async function relay(file) {
       if (route === 'OPTIONS /v1/events') return send(204)
       if (route === 'GET /v1/events') return browse(url.searchParams, send)
       if (route === 'GET /v1/updates') {
-        if (listeners.size >= 256)
+        if (listeners.size >= maxSubscribers)
           return send(503, { error: 'This relay is busy. Try again later.' })
         return stream(res)
       }
@@ -145,10 +163,12 @@ export async function relay(file) {
         (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')
       )
         return send(415, { error: 'Expected uncompressed JSON.' })
-      if (inFlight >= 16) return send(503, { error: 'This relay is busy. Try again later.' })
+      if (inFlight >= maxSubmissions)
+        return send(503, { error: 'This relay is busy. Try again later.' })
       const tooLarge = () => send(413, { error: 'Record too large.' })
       if (Number(req.headers['content-length']) > maxWireBytes) return tooLarge()
       inFlight++
+      peakInFlight = Math.max(peakInFlight, inFlight)
       try {
         const chunks = []
         let size = 0
@@ -166,6 +186,8 @@ export async function relay(file) {
       }
     } catch (err) {
       if (res.headersSent) return res.end()
+      if (err instanceof HistoryLimit)
+        return send(503, { code: 'history-capacity', error: err.message })
       const status = err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
       return send(status, {
         error:
@@ -183,11 +205,13 @@ export async function relay(file) {
   async function append(input, fresh) {
     let inserted = false
     const event = await net.ingest(input, fresh, (e) => {
+      const change = budget.prepare(net.events.size, [e])
       try {
         // The row number is part of the write condition. A second process
         // using a stale in-memory graph cannot append over an unseen update.
-        const result = add.run(net.events.size + 1, e.id, JSON.stringify(wireOf(e)))
+        const result = add.run(net.events.size + 1, e.id, change.rows[0])
         if (result.changes !== 1) throw Error('No record stored.')
+        change.commit()
         inserted = true
       } catch {
         throw new StorageError('Your change could not be saved. Retry after checking the relay.')
@@ -235,17 +259,19 @@ export async function relay(file) {
     }
     if (original !== net.tip)
       throw new HistoryConflict('Local log advanced while syncing. Retry the transfer.')
+    const change = budget.prepare(net.events.size, records)
     db.exec('BEGIN IMMEDIATE')
     try {
       let position = net.events.size
-      for (const e of records) {
-        if (add.run(++position, e.id, JSON.stringify(wireOf(e))).changes !== 1)
+      for (const [i, e] of records.entries()) {
+        if (add.run(++position, e.id, change.rows[i]).changes !== 1)
           throw new Error('Could not save a peer record.')
       }
       // Remember duplicates too. A different repeater may have supplied
       // them first, but they still occupy a position in this source.
       sources.advance(peer, source, ids)
       db.exec('COMMIT')
+      change.commit()
     } catch (error) {
       if (db.isTransaction) db.exec('ROLLBACK')
       throw error
@@ -275,10 +301,25 @@ export async function relay(file) {
   }
 }
 
+export function reportCapacity(instance, seconds, log = console.log) {
+  if (seconds === undefined) return
+  const period = positiveLimit(Number(seconds), 'REPORT_SECONDS')
+  if (period > 86400) throw Error('Set REPORT_SECONDS to at most 86400.')
+  const report = () => log(JSON.stringify({ type: 'llap.relay.v1', ...instance.stats() }))
+  report()
+  const timer = setInterval(report, period * 1000)
+  timer.unref()
+  return () => clearInterval(timer)
+}
+
 if (import.meta.main) {
   mkdirSync('data', { recursive: true })
 
-  const instance = await relay(process.env.DB ?? resolve('data/relay.sqlite'))
+  const instance = await relay(
+    process.env.DB ?? resolve('data/relay.sqlite'),
+    relaySettings(process.env),
+  )
+  reportCapacity(instance, process.env.REPORT_SECONDS)
   const port = Number(process.env.PORT ?? 3020),
     host = process.env.HOST ?? '127.0.0.1'
   instance.app.listen(port, host, () =>

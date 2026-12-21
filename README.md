@@ -27,6 +27,25 @@ The server listens on http://127.0.0.1:3020. SQLite stores signed events in `dat
 
 The optional relay’s `stats()` method returns local counters for memory, accepted and rejected requests, log size, open event streams and active submissions. It never returns people, messages or client addresses. The HTTP service does not publish these counters. The submission limit uses the socket address. Put a per-client rate limit on a reverse proxy and remember that upstream connections from one proxy share a budget.
 
+### Know when the relay needs more room
+
+The reference relay starts with a small pilot budget. You can enable periodic aggregate reports on standard output while it runs.
+
+```sh
+REPORT_SECONDS=60 MAX_RECORDS=25000 MAX_HISTORY_BYTES=20971520 node protocol/relay.js
+```
+
+The two limits shown are the defaults. A report contains `type: "llap.relay.v1"`, current and peak subscriber and submission counts, process memory, record count, history bytes, limits and cumulative failures. A report is emitted at startup and every 1–86,400 seconds as configured. Omit `REPORT_SECONDS` for no periodic reports. Keep logs private. Even aggregate activity can disclose timing in a small group.
+
+* **open** means the signed log is below 80% of both limits.
+* **review** means at least one is 80% full. Check available disk and memory, browser storage, growth in `capacityStops`, peak subscribers against `maxSubscribers`, and peak simultaneous submissions against `maxSubmissions`.
+* **reserved** means only cuts (including blocks), device revocations, post or reply removals and report withdrawals can use the remaining space. Each ceiling reserves 5% rounded down. A large write can hit a limit earlier. A pull is one transaction, so an earlier ordinary record can also hold up a later cut.
+* **full** means the log reached a hard limit. No new records fit. Known IDs remain readable and retries of stored records return the same receipt. Never delete a prefix to make room.
+
+History bytes count the UTF-8 text of stored signed records. Leave extra room for indexes, peer references, backups, SQLite files and private browser data. The reserve can run out. It cannot ensure delivery. Back up the database and check the needs of all readers before raising a limit. A larger deployment needs a plan for initial synchronization and memory use. Lowering a ceiling keeps existing records intact. A repeat pull will resume at its last committed checkpoint after you provide enough space.
+
+The programmatic equivalent is `relay(file, {maxRecords, maxHistoryBytes})`. The optional report counters reset on restart, while stored record counts and bytes are reconstructed. See the [relay format](docs/protocol.md#transport).
+
 The relay is independent of 302.social. Try a second copy in another terminal.
 
 ```sh

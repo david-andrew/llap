@@ -8,6 +8,7 @@ export const maxPageBytes = 1_600_000
 export const maxBundleBytes = 24 * 1024 * 1024
 export const maxBatch = 25_000
 export const utf = (s) => new TextEncoder().encode(s)
+export class TransferLimit extends Error {}
 
 export function parseJson(raw, limit = maxWireBytes) {
   if (raw.length > limit) throw Error('Record is too large.')
@@ -51,7 +52,7 @@ export async function readBounded(stream, limit) {
       const { value, done } = await reader.read()
       if (done) break
       size += value.length
-      if (size > limit) throw Error('Transfer exceeded its size limit.')
+      if (size > limit) throw new TransferLimit('Transfer exceeded its size limit.')
       chunks.push(value)
     }
   } catch (error) {
@@ -69,9 +70,14 @@ export async function readBounded(stream, limit) {
   return result
 }
 
-export async function readResponse(response, limit = maxPageBytes) {
+export async function readResponse(response, limit = maxPageBytes, measured) {
   if (!response.ok || !response.body)
     throw Error('Couldn’t read this relay. Check the address and try again.')
-  if (Number(response.headers.get('content-length')) > limit) throw Error('Relay page too large.')
-  return parseJson(await readBounded(response.body, limit), limit)
+  if (Number(response.headers.get('content-length')) > limit) {
+    void response.body.cancel().catch(() => {})
+    throw new TransferLimit('Relay page too large.')
+  }
+  const bytes = await readBounded(response.body, limit)
+  measured?.(bytes.length)
+  return parseJson(bytes, limit)
 }
