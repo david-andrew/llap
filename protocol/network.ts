@@ -1,5 +1,7 @@
 import {
   canon,
+  hash,
+  encode,
   codeFor,
   sign,
   verify,
@@ -8,11 +10,18 @@ import {
   type Body,
   type SignedEvent,
 } from './events.ts'
+export { sync, type Page } from './history.ts'
+export class HistoryConflict extends Error {}
 type Of<K extends Body['type']> = Extract<Body, { type: K }>
 export type Profile = Of<'profile'> & { code: string; id: string }
 export const windowMs = 10 * 60_000
 const pair = (a: string, b: string) => a + '/' + b
 export class Network {
+  // One digest per verified log prefix. Local order is meaningful only for this replica.
+  checkpoints: string[] = []
+  get tip() {
+    return this.checkpoints.at(-1) ?? null
+  }
   events = new Map<string, SignedEvent>()
   heads = new Map<string, string>()
   people = new Map<string, Profile>()
@@ -26,6 +35,32 @@ export class Network {
   votes = new Map<string, number>()
   removed = new Set<string>()
   messages = new Set<string>()
+  copy() {
+    const next = new Network()
+    next.checkpoints = [...this.checkpoints]
+    next.events = new Map(this.events)
+    next.heads = new Map(this.heads)
+    next.people = new Map(this.people)
+    next.edges = new Map([...this.edges].map(([id, adj]) => [id, new Set(adj)]))
+    next.renewed = new Set(this.renewed)
+    next.checked = new Map(this.checked)
+    next.meets = new Map(this.meets)
+    next.cuts = new Map(this.cuts)
+    next.blocks = new Set(this.blocks)
+    next.reports = new Map(this.reports)
+    next.votes = new Map(this.votes)
+    next.removed = new Set(this.removed)
+    next.messages = new Set(this.messages)
+    return next
+  }
+  replace(next: Network) {
+    if (
+      next.events.size < this.events.size ||
+      (next.checkpoints[this.events.size - 1] ?? null) !== this.tip
+    )
+      throw new HistoryConflict('Refusing to replace an existing history.')
+    Object.assign(this, next)
+  }
   epoch(a: string, b: string) {
     return [this.cuts.get(pair(a, b)), this.cuts.get(pair(b, a))]
       .filter((s): s is string => !!s)
@@ -45,7 +80,7 @@ export class Network {
     if (!this.people.has(root) || root === omit) return paths
     paths.set(root, [root])
     for (const [id, path] of paths)
-      for (const next of this.edges.get(id)!)
+      for (const next of [...this.edges.get(id)!].sort())
         if (!paths.has(next) && next !== omit && !this.blocked(root, next))
           paths.set(next, [...path, next])
     return paths
@@ -80,20 +115,29 @@ export class Network {
   async make(who: Identity, body: Body, time?: number) {
     return sign(who, this.heads.get(who.id) ?? null, body, time)
   }
-  async ingest(input: unknown, fresh = false) {
+  async ingest(input: unknown, fresh = false, persist?: (e: SignedEvent) => void) {
     const event = await verify(input)
     const code = event.body.type === 'profile' ? await codeFor(event.author) : ''
-    this.apply(event, code, fresh)
-    return event
+    // Each mutable step below is synchronous. If another ingestion won the
+    // race during hashing, validate again against its committed prefix.
+    for (;;) {
+      if (this.events.has(event.id)) return event
+      const prior = this.tip
+      const checkpoint = encode(await hash('llap.log.v1\n' + (prior ?? '') + '\n' + event.id))
+      if (this.tip !== prior) continue
+      this.validate(event, fresh)
+      persist?.(event)
+      this.apply(event, code)
+      this.checkpoints.push(checkpoint)
+      return event
+    }
   }
-  // Call only after verify. Synchronous, so the head check and update are atomic.
-  apply(e: SignedEvent, code: string, fresh: boolean) {
-    if (this.events.has(e.id)) return
+  private validate(e: SignedEvent, fresh: boolean) {
     const { author: a, body: b, time } = e
     if (time > Date.now() + 120000 || (fresh && b.type === 'meet' && time < Date.now() - windowMs))
       throw Error('Check your clock and try again.')
     if ((this.heads.get(a) ?? null) !== e.prev)
-      throw Error('This profile changed. Refresh and try again.')
+      throw new HistoryConflict('This profile changed. Refresh and try again.')
     if (!this.people.has(a) && b.type !== 'profile') throw Error('Create your profile first.')
     if ('to' in b) {
       if (b.type === 'dm' && !this.canMessage(a, b.to))
@@ -108,31 +152,52 @@ export class Network {
         throw Error('Cannot find that post or reply.')
       if (b.type === 'remove') {
         if (target.author !== a) throw Error('Only the author can remove this.')
-      } else if (!this.paths(a).has(target.author) || this.removed.has(b.parent))
-        throw Error('This conversation is unavailable.')
+      } else {
+        // A reply to an intermediary cannot reopen an inaccessible root thread.
+        let ancestor: SignedEvent | undefined = target
+        while (ancestor) {
+          if (
+            (ancestor.author !== a && !this.canMessage(a, ancestor.author)) ||
+            this.removed.has(ancestor.id)
+          )
+            throw Error('This conversation is unavailable.')
+          ancestor =
+            ancestor.body.type === 'reply' ? this.events.get(ancestor.body.parent) : undefined
+        }
+      }
     }
+    if (b.type === 'profile') {
+      const old = this.people.get(a)
+      if (old && old.box !== b.box) throw Error('Message key cannot change.')
+    }
+    if (b.type === 'dm' && this.messages.has(pair(a, b.to) + '/' + b.iv))
+      throw Error('Message already sent.')
+    if (b.type === 'meet') {
+      if (this.blocked(a, b.to)) throw Error('This link is blocked.')
+      if (canon(b.epoch) !== canon(this.epoch(a, b.to)))
+        throw Error('That link has changed. Start again.')
+      const other = this.meets.get(pair(b.to, a))
+      if (
+        fresh &&
+        other &&
+        Math.abs(other.time - time) < windowMs &&
+        other.time <= Date.now() - windowMs
+      )
+        throw Error('The other confirmation expired. Ask them to confirm again.')
+    }
+  }
+  private apply(e: SignedEvent, code: string) {
+    const { author: a, body: b, time } = e
     switch (b.type) {
       case 'profile': {
         const old = this.people.get(a)
-        if (old && old.box !== b.box) throw Error('Message key cannot change.')
         this.people.set(a, { ...b, id: a, code })
         if (!old) this.edges.set(a, new Set())
         break
       }
       case 'meet': {
         const t = b.to
-        if (this.blocked(a, t)) throw Error('This link is blocked.')
-
-        if (canon(b.epoch) !== canon(this.epoch(a, t)))
-          throw Error('That link has changed. Start again.')
         const other = this.meets.get(pair(t, a))
-        if (
-          fresh &&
-          other &&
-          Math.abs(other.time - time) < windowMs &&
-          other.time <= Date.now() - windowMs
-        )
-          throw Error('The other confirmation expired. Ask them to confirm again.')
         this.meets.set(pair(a, t), e)
         if (other && Math.abs(other.time - time) < windowMs) {
           if (this.edges.get(a)!.has(t)) {
@@ -173,7 +238,6 @@ export class Network {
         break
       case 'dm': {
         const stamp = pair(a, b.to) + '/' + b.iv
-        if (this.messages.has(stamp)) throw Error('Message already sent.')
         this.messages.add(stamp)
         break
       }
@@ -184,29 +248,4 @@ export class Network {
 }
 export function wireOf({ id: _, ...wire }: SignedEvent): Wire {
   return wire
-}
-export type Page = { events: Wire[]; next: number; more: boolean }
-export async function sync(net: Network, base = '', cursor = 0, onEvent?: (w: Wire) => void) {
-  let more = true
-  while (more) {
-    const response = await fetch(base + '/v1/events?after=' + cursor, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(12000),
-    })
-    if (!response.ok) throw Error('Couldn’t reach your network.')
-    const page: Page = await response.json()
-    if (
-      !Array.isArray(page.events) ||
-      page.next !== cursor + page.events.length ||
-      (page.more && !page.events.length)
-    )
-      throw Error('Invalid relay page.')
-    for (const w of page.events) {
-      await net.ingest(w)
-      onEvent?.(w)
-    }
-    cursor = page.next
-    more = page.more
-  }
-  return cursor
 }

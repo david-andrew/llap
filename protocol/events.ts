@@ -2,7 +2,8 @@ import { z } from 'zod'
 // Keep browser validation compatible with a strict no-eval policy.
 if (typeof window !== 'undefined') z.config({ jitless: true })
 
-export const utf = (s: string) => new TextEncoder().encode(s)
+import { utf } from './codec.ts'
+export { utf } from './codec.ts'
 export function encode(bytes: Uint8Array) {
   let s = ''
   for (let i = 0; i < bytes.length; i += 8192)
@@ -60,7 +61,8 @@ export const reasons = ['Suspected bot', 'Spam', 'Harassment', 'Impersonation'] 
 const body = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('profile'),
-    name: short(48),
+    name: short(48).refine((s) => !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)),
+    kind: z.literal('person').optional(),
     bio: z.string().max(240),
     box: key,
   }),
@@ -94,7 +96,14 @@ const body = z.discriminatedUnion('type', [
       .string()
       .min(23)
       .max(12000)
-      .regex(/^[\w-]+$/),
+      .regex(/^[\w-]+$/)
+      .refine((s) => {
+        try {
+          return decode(s).length >= 17
+        } catch {
+          return false
+        }
+      }),
   }),
   z.strictObject({
     type: z.literal('app'),
@@ -135,7 +144,13 @@ export async function sign(
   body: Body,
   time = Date.now(),
 ): Promise<Wire> {
-  const data = unsigned.parse({ v: 1, author: who.id, prev, time, body })
+  const data = unsigned.parse({
+    v: 1,
+    author: who.id,
+    prev,
+    time,
+    body: body.type === 'profile' ? { kind: 'person', ...body } : body,
+  })
   const privateKey = await crypto.subtle.importKey('pkcs8', decode(who.signKey), 'Ed25519', false, [
     'sign',
   ])
@@ -153,7 +168,10 @@ export async function verify(input: unknown): Promise<SignedEvent> {
   ])
   if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), bytes(data))))
     throw Error('Signature could not be verified.')
-  return { ...parsed.data, id: encode(await hash(canon(parsed.data))) }
+  const id = encode(await hash(canon(parsed.data)))
+  if (data.body.type === 'meet') Object.freeze(data.body.epoch)
+  Object.freeze(data.body)
+  return Object.freeze({ ...parsed.data, id })
 }
 
 async function conversation(me: Identity, peerBox: string, author: string, to: string) {

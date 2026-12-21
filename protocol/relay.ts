@@ -2,8 +2,9 @@ import express from 'express'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { Network, wireOf, sync } from './network.ts'
-import { codeFor, verify, type Wire } from './events.ts'
+import { Network, wireOf, sync, HistoryConflict } from './network.ts'
+import { type Wire } from './events.ts'
+import { parseJson, maxWireBytes } from './codec.ts'
 
 export async function relay(file: string, dev = false) {
   const db = new DatabaseSync(file)
@@ -11,9 +12,18 @@ export async function relay(file: string, dev = false) {
     'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
   )
   const net = new Network()
-  for (const row of db.prepare('SELECT wire FROM log ORDER BY n').iterate())
-    await net.ingest(JSON.parse(String(row.wire)))
-  const add = db.prepare('INSERT INTO log(id,wire) VALUES(?,?)')
+  try {
+    for (const row of db.prepare('SELECT n,id,wire FROM log ORDER BY n').iterate()) {
+      if (row.n !== net.events.size + 1) throw Error('Missing history position.')
+      const e = await net.ingest(parseJson(String(row.wire)))
+      if (e.id !== row.id || row.n !== net.events.size)
+        throw Error('Stored event ID or position mismatch.')
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  const add = db.prepare('INSERT INTO log(n,id,wire) VALUES(?,?,?)')
   const page = db.prepare('SELECT wire FROM log WHERE n>? ORDER BY n LIMIT 100')
   const app = express()
   app.disable('x-powered-by')
@@ -38,19 +48,28 @@ export async function relay(file: string, dev = false) {
     next()
   })
   app.get('/v1/events', (req, res) => {
-    const after = Number(req.query.after ?? 0)
+    const raw = req.query.after ?? '0'
+    if (typeof raw !== 'string' || !/^([1-9]\d*|0)$/.test(raw))
+      return res.status(400).json({ error: 'Invalid position.' })
+    const after = Number(raw)
     if (!Number.isSafeInteger(after) || after < 0 || after > net.events.size)
       return res.status(400).json({ error: 'Invalid position.' })
     const events = []
     let size = 0
     for (const row of page.iterate(after)) {
       const data = String(row.wire)
-      size += data.length
+      size += Buffer.byteLength(data)
       if (size > 1_500_000) break
       events.push(JSON.parse(data))
     }
     const next = after + events.length
-    res.json({ events, next, more: net.events.size > next })
+    res.json({
+      events,
+      next,
+      more: net.events.size > next,
+      previous: net.checkpoints[after - 1] ?? null,
+      tip: net.checkpoints[next - 1] ?? null,
+    })
   })
   app.get('/v1/updates', (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
@@ -62,22 +81,22 @@ export async function relay(file: string, dev = false) {
       listeners.delete(res)
     })
   })
-  let failed = false
+  class StorageError extends Error {}
   async function append(input: unknown, fresh: boolean) {
-    const e = await verify(input)
-    const code = e.body.type === 'profile' ? await codeFor(e.author) : ''
-    if (failed) throw Error('Storage offline. Restart this relay.')
-    if (!net.events.has(e.id)) {
-      net.apply(e, code, fresh)
+    let inserted = false
+    const event = await net.ingest(input, fresh, (e) => {
       try {
-        add.run(e.id, JSON.stringify(wireOf(e)))
-      } catch (err) {
-        failed = true
-        throw err
+        // The row number is part of the write condition. A second process
+        // using a stale in-memory graph cannot append over an unseen update.
+        const result = add.run(net.events.size + 1, e.id, JSON.stringify(wireOf(e)))
+        if (result.changes !== 1) throw Error('No record stored.')
+        inserted = true
+      } catch {
+        throw new StorageError('Your change could not be saved. Retry after checking the relay.')
       }
-      for (const res of listeners) res.write('data: ' + net.events.size + '\n\n')
-    }
-    return e.id
+    })
+    if (inserted) for (const res of listeners) res.write('data: ' + net.events.size + '\n\n')
+    return event.id
   }
   const buckets = new Map<string, { until: number; count: number }>()
   app.post(
@@ -92,13 +111,41 @@ export async function relay(file: string, dev = false) {
         return res.status(429).json({ error: 'Take a moment and try again in a minute.' })
       next()
     },
-    express.json({ limit: '500kb' }),
+    express.raw({ type: 'application/json', limit: maxWireBytes, inflate: false }),
     async (req, res) => {
       try {
-        res.json({ id: await append(req.body, true) })
+        if (!Buffer.isBuffer(req.body)) return res.status(415).json({ error: 'Expected JSON.' })
+        res.json({ id: await append(parseJson(req.body), true) })
       } catch (err) {
-        res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid event.' })
+        const status =
+          err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
+        res
+          .status(status)
+          .json({
+            error:
+              err instanceof SyntaxError
+                ? 'Invalid JSON.'
+                : err instanceof Error
+                  ? err.message
+                  : 'Invalid event.',
+          })
       }
+    },
+  )
+  app.use(
+    '/v1',
+    (
+      err: { status?: number },
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      const status = [400, 413, 415].includes(err.status ?? 0) ? err.status! : 500
+      res
+        .status(status)
+        .json({
+          error: status === 413 ? 'Record too large.' : 'Relay could not process the request.',
+        })
     },
   )
   app.use('/v1', (_req, res) => res.sendStatus(404))

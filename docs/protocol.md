@@ -25,7 +25,7 @@ Send a single UTF-8 JSON object with exactly the following fields. All IDs, publ
 | body | One strict object from the table below |
 | sig | 64-byte Ed25519 signature |
 
-Canonicalize recursively. Sort object keys in ascending UTF-16 code unit order. Use JSON.stringify escaping and number spelling. Preserve array order. No whitespace. Do not normalize strings. Version 1 allows only fixed ASCII field names, integers, strings, booleans, null and the specified array. Extension data is an opaque string. Reject extra fields. Implementations should reject duplicate object keys before parsing. The reference JSON parser retains the last occurrence.
+Canonicalize recursively. Sort object keys in ascending UTF-16 code unit order. Use JSON.stringify escaping and number spelling. Preserve array order. No whitespace. Do not normalize strings. Version 1 allows only fixed ASCII field names, integers, strings, booleans, null and the specified array. Extension data is an opaque string. Reject extra fields. Reject duplicate keys, including keys spelled with JSON escapes. The relay and transfer reader reject malformed UTF-8 and nesting beyond twelve levels.
 
 Sign the bytes of the ASCII prefix `llap.event.v1` plus one LF byte followed by the canonical UTF-8 object without sig. The event ID is SHA-256 of the canonical signed wire object including sig. Never include the computed ID in the wire object. Verify signatures and all transitions on the reading client as well as the relay. The [signed examples](vectors.json) are public test records with no private material.
 
@@ -33,14 +33,14 @@ Fields below are required unless marked optional. Text lengths count UTF-16 code
 
 | body.type | Other fields | Semantics |
 | --- | --- | --- |
-| profile | name 1–48, bio 0–240, box | Latest name and biography, same X25519 key |
+| profile | name 1–48, bio 0–240, box, kind | The only kind is person. Early records omit kind and mean person. No organization accounts. This self-declaration cannot prove who controls the key. Latest name and biography, same X25519 key |
 | meet | to, epoch array of 0–2 IDs | Attest in either order |
 | cut | to, block boolean | Unlink and set own block state |
 | report | to, reason | Suspected bot, Spam, Harassment, Impersonation, or null to withdraw. One current report per author/subject. Require a path for new reports |
 | app | namespace, data 1–4096 | Namespace matches `^[a-z][a-z0-9.-]{1,79}$`. Parse only recognized schemas and never execute downloaded code |
 | dm | to, iv, cipher | Require current reachability in both directions. Reject reused IV for this sender and recipient |
 | post | text 1–4000, topic 0–40, place 0–80, optional image and alt | Optional JPEG data URL ≤420,000 characters. Alt text ≤200 |
-| reply | parent, text 1–2000 | Parent is an existing, visible post or reply by a reachable account |
+| reply | parent, text 1–2000 | All ancestors must be visible and mutually reachable |
 | vote | parent, value | Replace previous vote with −1, 0 or 1 on an available post or reply |
 | remove | parent | Original author marks a post or reply as hidden. It remains in history |
 
@@ -48,8 +48,8 @@ Social records are a reference application vocabulary. A graph-only client must 
 
 ## Transport
 
-* GET /v1/events?after=0 returns {events, next, more}. Use the returned integer next with the same relay only. Repeat while more is true. Replay entries in order. Keep cursors synchronized with validated state. Start at zero with a new client. A page holds at most 100 events.
-* POST /v1/events accepts one wire object as application/json up to 500 KiB and returns {id}. A 400 indicates invalid input or incompatible state. Refresh and review the action before re-signing. The reference rate limit is 90 submissions per remote IP per minute. A 429 means retry later.
+* GET /v1/events?after=0 returns {events, next, more, previous, tip}. Use the returned integer next with the same relay only. Repeat while more is true. Replay entries in order. Keep cursors synchronized with validated state. Start at zero with a new client. A page holds at most 100 events. Start with a null checkpoint. To extend it compute base64url(SHA-256(UTF-8(“llap.log.v1” + LF + prior + LF + event ID))), substituting an empty string for null prior. The previous and tip fields must match the local checkpoint before and after this page. A mismatch indicates an inconsistent prefix and requires review. This is a local consistency check, not an attestation of completeness. The reader validates a whole refresh before replacing its view. The reference reader caps each response at 1,600,000 bytes and each refresh at 25,000 records.
+* POST /v1/events accepts one wire object as application/json up to 500 KiB and returns {id}. A 400 indicates invalid input or incompatible state. Refresh and review the action before re-signing. The reference rate limit is 90 submissions per remote IP per minute. A 429 means retry later. A 409 is a stale author tip. A 503 means a write failed. New events reach memory and subscribers only after durable storage succeeds.
 * GET /v1/updates is an event stream carrying the current log size as decimal text. Treat it as a hint and fetch the missing signed events. No bearer tokens are required.
 * Configured repeaters pull, verify and deduplicate. A relay may withhold records, serve conflicting views or fall behind. Divergent author tips or different ordering of dependent events can stall replication. There is no fork resolution in this draft. Use one writer per profile, choose relay peers deliberately, and verify against more than one source for important decisions.
 * Signed bytes may be carried by other transports, but a receiver still needs history and current policy checks. This implementation ships HTTP and server-sent events. An SMS address is neither a credential nor evidence of a path.
@@ -58,7 +58,7 @@ Social records are a reference application vocabulary. A graph-only client must 
 
 Run breadth-first search from the viewer, excluding anyone who blocks them or whom they block. A mutual edge counts once. A DM is admitted only when both searches succeed. A client must also filter old conversations against the current view. Copies already delivered are beyond recall.
 
-To assess a report, remove the subject and search again. Include only reporters reachable in the original view. Give zero weight to reporters reachable only through the subject. Give the viewer and direct links weight 1, two hops 1/2, three 1/4 and so on. Group by first step on the selected shortest path, count only the maximum in each group and sum the maxima. Equal-distance paths follow adjacency insertion order. The score is a review aid. It is neither a probability nor proof of independent witnesses. Branches can rejoin, honest groups can share a bridge and cooperating accounts can create multiple paths. Silence carries no positive vote.
+To assess a report, remove the subject and search again. Include only reporters reachable in the original view. Give zero weight to reporters reachable only through the subject. Give the viewer and direct links weight 1, two hops 1/2, three 1/4 and so on. Group by first step on the selected shortest path, count only the maximum in each group and sum the maxima. Equal-distance paths follow ascending ASCII key order at each branch. The score is a review aid. It is neither a probability nor proof of independent witnesses. Branches can rejoin, honest groups can share a bridge and cooperating accounts can create multiple paths. Silence carries no positive vote.
 
 Remove one intermediary at a time to identify accounts on every path to a subject. Ask about fragile links and offer rechecks. The social client suggests a check after 90 days. No expiry, automatic guilt or transitive punishment follows. A forged accusation can itself be abuse.
 
