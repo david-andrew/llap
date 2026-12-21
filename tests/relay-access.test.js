@@ -222,33 +222,46 @@ test('the local host invitation is written once, with no session token in a log 
 })
 
 test(
-  'a protected stream carries counts and closes with the unlocked profile',
+  'a protected stream wakes without pausing and closes with the unlocked profile',
   { timeout: 6000 },
   async (t) => {
     const s = await service(t)
     const { access, me } = await s.fresh()
     const ready = Promise.withResolvers(),
+      awake = Promise.withResolvers(),
       changed = Promise.withResolvers()
+    let starts = 0,
+      pauses = 0
     const watch = access.watch(
       (count) => {
-        if (count === 1) ready.resolve()
+        if (count === 1) {
+          if (++starts === 1) ready.resolve()
+          else awake.resolve()
+        }
         if (count === 2) changed.resolve()
       },
       (error) => {
+        pauses++
         ready.reject(error)
+        awake.reject(error)
         changed.reject(error)
       },
     )
     t.after(() => watch.close())
     await ready.promise
+    watch.wake()
+    watch.wake()
+    await awake.promise
     await s.publish(access, me, post('signal only'))
     await changed.promise
-    assert.equal(
-      s.requests.some(([method, path]) => method === 'GET' && path === '/v1/updates'),
-      true,
-    )
     access.close()
+    watch.wake()
     await assert.rejects(access.request(s.base + '/v1/updates'), { name: 'AbortError' })
+    assert.equal(pauses, 0)
+    assert.equal(
+      s.requests.filter(([method, path]) => method === 'GET' && path === '/v1/updates').length,
+      2,
+    )
   },
 )
 test('a denied and a malformed request do not redeem a valid invitation', async (t) => {

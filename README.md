@@ -28,6 +28,16 @@ Use `--output` for a complete result from the [reference program](examples/repla
 
 ## Run your own relay
 
+**Helping a few friends?** One volunteer can keep a group available when people go offline. Use the [Linux group starter](examples/host.mjs) with a current Node release (24.12 or later). Nobody else needs a server. Use a separate HTTPS address that points to `127.0.0.1:3021` on this computer. Keep that address for the life of the group.
+
+```sh
+node examples/host.mjs start https://group.example.org
+```
+
+Leave this running. It checks the address before saving the organizer’s first invitation in a private file. Use `node examples/host.mjs check` in a second terminal. The starter stores its settings and history under `~/.local/share/llap/group` by default. It offers 64 MiB for encrypted temporary files and keeps them for up to 90 days. Use `node examples/host.mjs --help` for backup and recovery commands. For a rehearsal on one computer, use `start --local` with 302.social running at `http://127.0.0.1:3020`. Practice has a separate folder. Never share a practice link as a way to join from another device.
+
+### Build a service yourself
+
 The relay uses plain JavaScript. There is no dependency install, code generation or build. Use Node 24.12 or later for the optional SQLite relay, command-line examples and tests. A browser client only needs to serve the files in `protocol/` over HTTPS and can omit `relay.js`.
 
 ```sh

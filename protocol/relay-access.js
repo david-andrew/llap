@@ -440,8 +440,10 @@ export class RelayAccess {
       signal.addEventListener('abort', () => this.#observers.delete(serviceChanged), { once: true })
     }
     let retry,
+      reconnect,
       backoff = 1000
     async function run(access) {
+      retry = undefined
       const attempt = new AbortController()
       const timeout = () => attempt.abort()
       let timer = setTimeout(timeout, 20_000),
@@ -464,6 +466,7 @@ export class RelayAccess {
           rotating = true
           attempt.abort()
         }
+        reconnect = rotate
         const decode = new TextDecoder('utf-8', { fatal: true })
         let buffer = ''
         for (;;) {
@@ -498,6 +501,7 @@ export class RelayAccess {
         if (!signal.aborted && !rotating) paused(error)
         if (error instanceof RelayDenied) backoff = 60_000
       } finally {
+        reconnect = undefined
         clearTimeout(timer)
         clearTimeout(renewal)
         attempt.abort()
@@ -510,7 +514,19 @@ export class RelayAccess {
     }
     signal.addEventListener('abort', () => clearTimeout(retry), { once: true })
     if (!signal.aborted) void run(this)
-    return { close: () => stop.abort() }
+    return {
+      close: () => stop.abort(),
+      // A suspended browser can resume with a stale but apparently open
+      // TCP connection. Replace the stream to get a fresh server count.
+      wake: () => {
+        if (signal.aborted) return
+        if (reconnect) reconnect()
+        else if (retry !== undefined) {
+          clearTimeout(retry)
+          void run(this)
+        }
+      },
+    }
   }
   close() {
     this.#lifetime.abort()

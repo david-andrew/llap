@@ -68,6 +68,7 @@ export async function relay(file, options) {
     bulk = 0,
     peakReaders = 0,
     closed = false,
+    draining,
     inFlight = 0
   const startedAt = Date.now()
   let health
@@ -205,6 +206,10 @@ export async function relay(file, options) {
         res.writeHead(status).end(Buffer.isBuffer(data) ? data : JSON.stringify(data))
     }
     try {
+      if (draining || closed) {
+        res.setHeader('Connection', 'close')
+        return send(503, { error: 'The service is restarting.' })
+      }
       const url = new URL(req.url, 'http://localhost')
       const route = req.method + ' ' + url.pathname
       if (route === 'OPTIONS /v1/events') return send(204)
@@ -519,6 +524,36 @@ export async function relay(file, options) {
     if (peers.size >= 8) peers.delete(peers.keys().next().value)
     peers.set(base, peer)
   }
+  function close() {
+    if (closed) return
+    closed = true
+    health.close()
+    for (const res of listeners.keys()) res.end()
+    media?.close()
+    alerts?.close()
+    db.close()
+  }
+  // Finish count streams so intermediaries deliver an EOF. Destroying
+  // their sockets first can strand a reader behind a buffering proxy.
+  // Give pending receipts a short chance to finish before closing SQLite.
+  function shutdown() {
+    if (draining) return draining
+    if (!app.listening) {
+      close()
+      return Promise.resolve()
+    }
+    draining = new Promise((resolve) => {
+      const deadline = setTimeout(() => app.closeAllConnections(), 3000)
+      deadline.unref()
+      app.close(() => {
+        clearTimeout(deadline)
+        close()
+        resolve()
+      })
+      for (const res of listeners.keys()) res.end()
+    })
+    return draining
+  }
   return {
     app,
     handle,
@@ -528,14 +563,8 @@ export async function relay(file, options) {
     net,
     pull,
     initialize,
-    close: () => {
-      closed = true
-      health.close()
-      for (const res of listeners.keys()) res.end()
-      media?.close()
-      alerts?.close()
-      db.close()
-    },
+    close,
+    shutdown,
   }
 }
 
