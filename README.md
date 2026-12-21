@@ -100,6 +100,8 @@ Imports carry the public history only. Signing keys stay on the device. Send an 
 
 ## Keep one identity on multiple devices
 
+Use [pairing.js](protocol/pairing.js) to [pair two devices](docs/protocol.md#pair-a-new-device) and exchange encrypted updates. Show the words on both screens before granting access and again before accepting an approval. A private update can include selected application data. Keep passphrases and long-term private keys on the device that created them.
+
 A primary signs grants for independent signing and message keys. Each grant has its own stream, so offline posts merge without competing for the profile head. Use [devices.js](protocol/devices.js) and the [protocol rules](docs/protocol.md#additional-signing-devices). Verify device authorization through `net.ingest` or `net.replay` before treating a signed event as part of the network. Revocation affects peers after they receive it. It doesn’t erase copies. Keep the primary private keys on the original device and in a protected recovery backup.
 
 ## Send messages and letters

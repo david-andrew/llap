@@ -28,6 +28,8 @@ export const string =
     (!nonblank || value.trim().length > 0)
 
 export function encode(bytes) {
+  if (bytes instanceof Uint8Array && Uint8Array.prototype.toBase64)
+    return bytes.toBase64({ alphabet: 'base64url', omitPadding: true })
   let s = ''
   for (let i = 0; i < bytes.length; i += 8192)
     s += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -35,9 +37,13 @@ export function encode(bytes) {
 }
 export function decode(s) {
   if (typeof s !== 'string' || !/^[\w-]*$/.test(s)) throw Error('Invalid encoding.')
-  const b = Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) =>
-    c.charCodeAt(0),
-  )
+  let b
+  if (Uint8Array.fromBase64) b = Uint8Array.fromBase64(s, { alphabet: 'base64url' })
+  else {
+    const raw = atob(s.replaceAll('-', '+').replaceAll('_', '/'))
+    b = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i)
+  }
   if (encode(b) !== s) throw Error('Invalid key or encoding.')
   return b
 }
