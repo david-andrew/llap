@@ -268,6 +268,17 @@ Pin the chosen public key. A later edition from that key replaces the entire sel
 
 A relying service keeps a single-use request {v:1, origin, nonce, until} in its own session. Use a canonical HTTPS origin, 32 random bytes for nonce and a five-minute deadline. After explicit consent, sign `llap.membership.v1`, LF and canonical {request,id}. Return {request,id,sig} privately. The service checks the original request, expiration, signature and single-use state, then queries its own fresh graph from its chosen root. Never trust a claimant-supplied path. The copied origin string alone cannot establish who requested the signature.
 
+### Browser approval
+
+This optional transport carries exactly the same request and response. The verifier retains its challenge in the session where the user initiated the check. Both sites must use canonical HTTPS origins and top-level windows. Use exact [postMessage target origins and source checks](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage). Do not use wildcard destinations. Accept only browser-delivered messages from the expected peer window and origin. Accept one exchange per window.
+
+1. From a user action, the relying site opens the chosen provider’s `/verify.html#` followed by the percent-encoded requester origin. The fragment is only a routing hint. Keep the returned window reference. The provider remembers its opener, removes the fragment and sends `{type:"llap.ready.v1"}` to that origin.
+2. The requester verifies the sender, window and exact shape and sends `{type:"llap.request.v1",request}` to the provider. The provider checks that the browser-supplied origin, fragment origin and origin field in the request all agree. Validate the request and expiry. No account details go in the URL.
+3. Show the requester origin and what will leave the device. Require a separate explicit approval for this request on the active original device. On approval send `{type:"llap.response.v1",proof}` back only to the original requesting window and origin. Otherwise send only `{type:"llap.cancel.v1"}` or close without a response.
+4. Verify the received proof against the retained challenge and a current graph. Discard the session on success, cancellation or expiration. Window restrictions can prevent a channel. Manual proofs need an independent origin check.
+
+The public profile key is stable and can be correlated across sites. A website can mislead people about the purpose of a request. A valid proof establishes key control for this challenge only. It grants no permission to publish, message, inspect private state or assume that the key belongs to a particular human.
+
 ## Restoring a signing key
 
 A backup can be authentic and out of date. Keep the restored copy read-only while gathering recent signed history. A still-active device should receive its own grant for concurrent use. A copy of a backup shares the same signing chain and cannot serve as a second independent device.

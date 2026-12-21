@@ -6,7 +6,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { identity, sign, verify, qrText, readQr } from '../protocol/events.js'
-import { challenge, readRequest } from '../protocol/membership.js'
+import { challenge, readRequest, matchingProof, answerRequest } from '../protocol/membership.js'
+import { requestProof } from '../protocol/approval.js'
 import { relay } from '../protocol/relay.js'
 
 test('validators distinguish required, optional, malformed and unknown fields', async () => {
@@ -43,6 +44,20 @@ test('validators distinguish required, optional, malformed and unknown fields', 
   assert.throws(() => readRequest({ ...request, nonce: ' '.repeat(43) }))
 })
 
+test('a browser response belongs to one exact request and only contains public fields', async () => {
+  const actor = await identity()
+  const { request } = challenge('https://app.test')
+  const proof = await answerRequest(actor, request)
+  assert.deepEqual(matchingProof(request, proof), proof)
+  assert.throws(() => matchingProof(request, { ...proof, profile: { name: 'Unneeded' } }))
+  assert.throws(() => matchingProof({ ...request, origin: 'https://other.test' }, proof))
+  assert.throws(() => matchingProof(challenge(request.origin).request, proof))
+  await assert.rejects(
+    requestProof('https://provider.test', request, { signal: AbortSignal.abort() }),
+    { name: 'AbortError' },
+  )
+  await assert.rejects(requestProof('http://provider.test', request), /HTTPS/)
+})
 test('signing and verification take a new immutable snapshot across awaits', async () => {
   const key = await identity()
   const meet = { type: 'meet', to: key.box, epoch: [] }

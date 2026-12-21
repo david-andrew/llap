@@ -91,6 +91,26 @@ node examples/check.js http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://exampl
 
 Paste the request into 302.social under Settings → Verify for another app. Paste the response back into the original terminal. Only use requests you initiated. A malicious party can claim any origin in a pasted request. This is a demonstration of account control and graph lookup and is unsuitable as a phishing-resistant sign-in flow.
 
+### Ask from a browser
+
+Serve [the example page](examples/browser.html) with its sibling script and the protocol directory at their existing paths over HTTPS. Start with a signature check, or choose your own signed public update to see the path from that update’s sender. All file processing stays in the example tab.
+
+A third-party site can open an approval window without asking people to copy JSON. Use [the browser exchange](docs/protocol.md#browser-approval) from a click on an HTTPS page. The person sees the actual site address in the approval window and chooses whether to share a stable public key and a one-time signature.
+
+```js
+import { requestProof } from './protocol/approval.js'
+import { challenge } from './protocol/membership.js'
+
+button.onclick = async () => {
+  const check = challenge(location.origin)
+  const proof = await requestProof('https://302.social', check.request)
+  const { id, connected, hops } = await check.check(proof, net, myChosenRoot)
+  // Use this result only in this local application.
+}
+```
+
+For server-side decisions create and retain the challenge on the server in the requesting session. Supply its request to the browser, then send the returned proof back for verification on the server. Never accept a browser’s own assertion that it was connected. The requesting app chooses its own trusted root. A different provider can implement the same exchange.
+
 ## Carry an update through another service
 
 [Encrypted delivery](docs/protocol.md#encrypted-delivery-through-another-channel) wraps a signed public history for the other members of a current conversation. A file or another messenger can carry the result. Ask before sharing the public history. The carrier can see recipient slot IDs and file size. Profiles that receive the update can see the whole public log. Ordinary mail envelopes still protect the message contents.

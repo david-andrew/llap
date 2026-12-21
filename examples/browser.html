@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Check a connection · LLAP</title>
+<style>
+  :root{color-scheme:light dark;font:1rem/1.55 system-ui,sans-serif}
+  body{max-width:34rem;padding:1.25rem;margin:5vh auto;overflow-wrap:anywhere}
+  h1{font-size:2.1rem;line-height:1.15;letter-spacing:-.04em}
+  small{font-weight:600}
+  label,input,button,details,output{display:block;font:inherit}
+  label{font-weight:600}
+  input{width:100%;min-width:0;border:1px solid #89978d;padding:.7rem;box-sizing:border-box;border-radius:.6rem;font-weight:400;margin-top:.4rem}
+  button,summary{cursor:pointer}
+  button{color:white;background:#17634f;border:0;border-radius:2rem;padding:.7rem 1.2rem;font-weight:600}
+  button:disabled{opacity:.7}
+  details{border-block:1px solid #89978d;padding-block:1rem;margin-block:1.4rem}
+  output{margin-block:1rem}
+  output:not(:empty){border-inline-start:.3rem solid #509581;padding-inline-start:.8rem}
+  code{display:block;margin-block:.5rem}
+</style>
+</head>
+<body>
+<main>
+  <small>🖖 LLAP · Browser example</small>
+  <h1>Check a connection</h1>
+  <p>Ask a profile to sign one request. Only the public ID and proof come back. This example checks the signature in this tab and forgets the response when you close it.</p>
+  <label>Profile provider <input id="provider" type="url" value="https://302.social" autocomplete="off" spellcheck="false"></label>
+  <details>
+    <summary>Also check a path in my network</summary>
+    <p>Choose your own signed public update. This tab checks the file locally and uses the sender as the starting point. Only use a source you trust. Older files can miss changes.</p>
+    <label>Public update <input type="file" id="history" accept=".llap,application/json"></label>
+    <output id="root"></output>
+  </details>
+  <button id="request" disabled>Check profile</button>
+  <output id="result" aria-live="polite"></output>
+  <p>Key control alone cannot establish that a person is unique, human or honest. A stable ID can be recognized across sites.</p>
+  <noscript>Verifying a signature requires JavaScript on this device.</noscript>
+</main>
+<script type="module" src="browser.js"></script>
+</body>
+</html>
