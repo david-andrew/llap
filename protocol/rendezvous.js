@@ -145,7 +145,7 @@ function exchange(auth, guest, options, send, finish) {
     // Otherwise "gone" could race the answer on the signaling connection.
     if (!guest) channel.send('llap-ready')
     const connection = { pc, channel, peer: auth.peer, outgoing: guest }
-    if (auth.dataOnly) connection.meeting = auth.meeting
+    if (auth.meeting) connection.meeting = auth.meeting
     pc.onconnectionstatechange =
       channel.onopen =
       channel.onmessage =
@@ -162,11 +162,14 @@ function exchange(auth, guest, options, send, finish) {
   function connect() {
     check()
     pc = new RTCPeerConnection({ iceServers: options.iceServers ?? [] })
-    channel = pc.createDataChannel(auth.dataOnly ? 'llap-meet/1' : 'llap/1', {
-      negotiated: true,
-      id: 0,
-      ordered: true,
-    })
+    channel = pc.createDataChannel(
+      auth.channelLabel ?? (auth.dataOnly ? 'llap-meet/1' : 'llap/1'),
+      {
+        negotiated: true,
+        id: 0,
+        ordered: true,
+      },
+    )
     channel.binaryType = 'arraybuffer'
     channel.onopen = opened
     if (guest)
@@ -244,6 +247,12 @@ export async function hostMeeting(net, me, ticket, key, options) {
   const room = await roomFor(ticket.room)
   return hostRoom('llap-meet', room, key, () => encounterHandshake(net, me, ticket), options)
 }
+export async function hostDeviceReturn(receiver, key, options) {
+  return hostRoom('llap-device', await roomFor(receiver.hash), key, receiver.start, options)
+}
+export async function joinDeviceReturn(sender, options) {
+  return joinRoom('llap-device', await roomFor(sender.hash), sender.start, options)
+}
 function hostRoom(game, room, key, authenticate, options) {
   if (!id(key)) throw Error('Create a local room key first.')
   checkOptions(options)
@@ -271,7 +280,7 @@ function hostRoom(game, room, key, authenticate, options) {
       if (!/^[0-9]{1,16}$/.test(g)) return
       if (type === 'guest') {
         if (pending.has(g)) return
-        if (pending.size >= (game === 'llap-meet' ? 2 : 12)) {
+        if (pending.size >= (game === 'llap-v1' ? 12 : 2)) {
           ws.send('done ' + g)
           options.failed?.('busy')
           return

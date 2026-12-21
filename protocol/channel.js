@@ -33,7 +33,7 @@ async function room(channel) {
       stop({ type: 'bufferedamountlow' })
   })
 }
-export function frames(channel, onPacket, onFailure) {
+export function frames(channel, onPacket, onFailure, allowHeader = () => true) {
   let inbound = Promise.resolve(),
     outbound = Promise.resolve(),
     pending,
@@ -65,7 +65,12 @@ export function frames(channel, onPacket, onFailure) {
       if (typeof data === 'string') {
         if (pending) throw Error('Interleaved update.')
         const meta = parseJson(data, maxHeader)
-        if (!matches(meta, header) || buffered + meta.bytes > maxQueued || queued >= 32)
+        if (
+          !matches(meta, header) ||
+          buffered + meta.bytes > maxQueued ||
+          queued >= 32 ||
+          !allowHeader(meta)
+        )
           throw Error('Invalid frame header.')
         pending = { meta, parts: [], left: meta.bytes }
         buffered += meta.bytes

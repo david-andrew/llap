@@ -2,7 +2,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-import { canSign } from './devices.js'
+import { canSign, currentDevice } from './devices.js'
+import { inspectDevice, checkDelivery } from './pairing.js'
 import { sealEnvelope, unseal } from './envelope.js'
 import { id, binary, signature, string, literal, matches } from './fields.js'
 import { parseJson, utf } from './codec.js'
@@ -77,6 +78,69 @@ export function handshake(net, me, target = null, challenge = null) {
     (!guest && challenge !== null)
   )
     throw Error('A current link or another active device is required.')
+  return signals(me, guest ? endpoint(net, target) : null, challenge, {
+    valid: (peer) => canSign(net, me) && (!peer || permitted(net, me, peer.slot)),
+    resolve: (record) => endpoint(net, record.from),
+  })
+}
+
+// A pending device cannot join live sharing. It hosts a return address
+// solely for its own signed enrollment approval. The original device has
+// to have issued that grant and approved exactly those keys beforehand.
+export async function approvalReceiver(pending) {
+  const { request, hash } = await inspectDevice(pending.code)
+  const me = pending.me
+  const valid = () =>
+    !pending.consumed &&
+    !me.device &&
+    !me.grant &&
+    me.id === request.key &&
+    me.box === request.box &&
+    Date.now() < request.until
+  if (!valid()) throw Error('Start a new device request.')
+  return Object.freeze({
+    hash,
+    until: request.until,
+    valid,
+    start: () =>
+      signals(me, null, null, {
+        request: hash,
+        valid,
+        resolve: (record) =>
+          record.from !== me.id &&
+          Object.freeze({ slot: record.from, key: record.from, box: record.box }),
+      }),
+  })
+}
+
+export async function approvalSender(net, me, to, code, file) {
+  const { request, hash } = await checkDelivery(net, me, to, code, file)
+  const target = Object.freeze({ slot: request.key, key: request.key, box: request.box })
+  const valid = () =>
+    !me.device &&
+    !me.grant &&
+    canSign(net, me) &&
+    currentDevice(net, me.id, request.key, to) &&
+    net.devices.get(to).box === request.box &&
+    Date.now() < request.until
+  if (!valid()) throw Error('That approval is no longer available.')
+  return Object.freeze({
+    hash,
+    until: request.until,
+    valid,
+    start: (challenge) =>
+      signals(me, target, challenge, { request: hash, valid, resolve: () => target }),
+  })
+}
+
+// Only ordinary live channels resolve an endpoint through an existing graph.
+// The two enrollment roles bind the request and both public keys instead.
+function signals(me, peer, challenge, { request, valid, resolve }) {
+  const guest = !!peer
+  const purpose = request ? { purpose: 'device-return', v: 1, request } : context
+  const domain = request ? 'device.return' : 'live'
+  if (!valid(peer) || (guest ? !id(challenge) : challenge !== null))
+    throw Error('Invalid connection request.')
   const first = guest ? challenge : freshNonce()
   let second = guest ? freshNonce() : null,
     prior = null,
@@ -84,7 +148,7 @@ export function handshake(net, me, target = null, challenge = null) {
     busy = false
   const deadline = Date.now() + 60000
   const check = () => {
-    if (Date.now() >= deadline || !canSign(net, me) || (target && !permitted(net, me, target)))
+    if (Date.now() >= deadline || !valid(peer))
       throw Error('This connection is no longer available.')
   }
   const next = async (write, input) => {
@@ -99,33 +163,49 @@ export function handshake(net, me, target = null, challenge = null) {
         kind: literal(kind),
         from: id,
         to: id,
+        ...(request ? { request: literal(request), box: id } : {}),
         first: literal(first),
         second: second ? literal(second) : id,
         prior: literal(prior),
         sdp: step ? string(sdpMax, true) : literal(''),
       }
-      let packet, record
+      let packet,
+        record,
+        remote = peer
       if (write) {
-        const data = { v: 1, kind, from: slotOf(me), to: target, first, second, prior, sdp: input }
+        const data = {
+          v: 1,
+          kind,
+          from: slotOf(me),
+          to: peer.slot,
+          first,
+          second,
+          prior,
+          sdp: input,
+          ...(request ? { request, box: me.box } : {}),
+        }
         if (!matches(data, fields)) throw Error('Invalid connection description.')
-        record = await signed('live', me, data)
-        packet = await sealSignal(endpoint(net, target), record)
+        record = await signed(domain, me, data)
+        packet = await sealSignal(peer, record, purpose)
       } else {
-        record = await openSignal(me, input)
+        record = await openSignal(me, input, purpose)
+        if (!matches(record, { ...fields, sig: signature }) || record.to !== slotOf(me))
+          throw Error('This connection does not match the current request.')
+        remote = peer ?? resolve(record)
         if (
-          !matches(record, { ...fields, sig: signature }) ||
-          record.to !== slotOf(me) ||
-          (target && record.from !== target) ||
-          !permitted(net, me, record.from)
+          !remote ||
+          record.from !== remote.slot ||
+          (request && record.box !== remote.box) ||
+          !valid(remote)
         )
           throw Error('This connection does not match the current request.')
-        await validate('live', endpoint(net, record.from).key, record)
+        await validate(domain, remote.key, record)
       }
-      const digest = encode(await hash(label('live.transcript', record)))
+      const digest = encode(await hash(label(domain + '.transcript', record)))
       check()
       if (!write) {
-        if (!permitted(net, me, record.from)) throw Error('This profile is unavailable.')
-        target = record.from
+        if (!valid(remote)) throw Error('This profile is unavailable.')
+        peer = remote
         second = record.second
       }
       prior = digest
@@ -137,9 +217,10 @@ export function handshake(net, me, target = null, challenge = null) {
   }
   return Object.freeze({
     challenge: first,
-    allowed: () => !!target && permitted(net, me, target),
+    ...(request ? { dataOnly: true, channelLabel: 'llap-device/1' } : {}),
+    allowed: () => !!peer && valid(peer) && Date.now() < deadline,
     get peer() {
-      return target ? endpoint(net, target) : undefined
+      return peer ?? undefined
     },
     get complete() {
       return step === stages.length

@@ -205,6 +205,8 @@ The [one-scan meeting](docs/protocol.md#one-scan-meetings) extension uses short,
 
 Use [pairing.js](protocol/pairing.js) to [pair two devices](docs/protocol.md#pair-a-new-device) and exchange encrypted updates. Show the words on both screens before granting access and again before accepting an approval. A private update can include selected application data. Keep passphrases and long-term private keys on the device that created them.
 
+Large approvals can return to the new screen directly. Use [device-return.js](protocol/device-return.js) with a Sloppy-compatible secure WebSocket URL, an abort signal and optional ICE servers. After the user opts in, call `receiveApproval(pending, options)` on the new device. On the original call `sendApproval(net, me, grantId, invite.code, approval.file, options)` with the existing signed file. The receiver gets the same checked result as `inspectApproval`. Require a second comparison before calling its `confirm()`. See [direct approval return](docs/protocol.md#direct-approval-return) for what the service sees.
+
 A primary signs grants for independent signing and message keys. Each grant has its own stream, so offline posts merge without competing for the profile head. Use [devices.js](protocol/devices.js) and the [protocol rules](docs/protocol.md#additional-signing-devices). Verify device authorization through `net.ingest` or `net.replay` before treating a signed event as part of the network. Revocation affects peers after they receive it. It doesn’t erase copies. Keep the primary private keys on the original device and in a protected recovery backup.
 
 ## Send messages and letters

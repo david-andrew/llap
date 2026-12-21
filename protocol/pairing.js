@@ -123,6 +123,28 @@ async function parseFile(raw) {
   const { box, sig, ...header } = data
   return { header, box }
 }
+
+// The return channel carries only an already issued enrollment approval.
+// Recheck its signed address and the original's current grant before delivery.
+export async function checkDelivery(net, me, to, code, raw) {
+  const invite = await inspectDevice(code)
+  const { header } = await parseFile(raw)
+  if (
+    me.device ||
+    header.request !== invite.hash ||
+    header.owner !== me.id ||
+    header.signer !== me.id ||
+    header.from !== me.id ||
+    header.to !== to
+  )
+    throw Error('Choose the approval for this device request.')
+  checkBoth(net, me, header)
+  const live = address(net, me.id, to)
+  if (live.signer !== invite.request.key || live.box !== invite.request.box)
+    throw Error('The approval belongs to a different device.')
+  current(invite.request)
+  return invite
+}
 async function openFile(header, box, me) {
   if (me.id !== header.owner || slotOf(me) !== header.to)
     throw Error('This update is for another device.')
