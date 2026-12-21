@@ -27,7 +27,7 @@ The relay is independent of 302.social. Try a second copy in another terminal.
 PORT=3021 DB=data/second.sqlite PEERS=http://127.0.0.1:3020 npm start
 ```
 
-Every 15 seconds the second relay pulls signed history from the first. Set a comma-separated list of base URLs to pull from multiple peers. Configure both directions for two-way sharing. Only configure operators you trust with bandwidth, hosting and availability. Start with one writable source. Concurrent writes on separate replicas can conflict and pause ingestion. There is no automatic peer discovery, conflict consensus or guaranteed global revocation.
+Every 15 seconds the second relay pulls signed history from the first. Set a comma-separated list of base URLs to pull from multiple peers. Configure both directions for two-way sharing. Only configure operators you trust with bandwidth, hosting and availability. Start with one writable source. A fork freezes that signing identity. There is no automatic peer discovery, global consensus or guaranteed global revocation.
 
 ## Read a network from another app
 
@@ -78,3 +78,20 @@ console.log(notices.read(net, myLocalIdentity.id))
 ```
 
 Use `identity()` from `llap/events` for a new app-owned identity. Protect the private fields locally. Publish a profile with `net.make(identity, {type:'profile', name, bio:'', box:identity.box})` before other events. Never request a 302.social backup or a private key from another app.
+
+
+## Work without a server
+
+The browser-compatible modules use Web Crypto and native compression. A device can store signed wire events in IndexedDB and exchange an update by file, QR, or a WebRTC data channel. The same bundle works over a messaging or email attachment. Never send a backup to a contact.
+
+```js
+import { pack, unpack, merge } from 'llap/transfer'
+
+const outgoing = JSON.stringify(await pack(net, myLocalIdentity))
+const { net: remote, sender } = await unpack(incomingFileBytes)
+const { next, records } = await merge(net, remote)
+// Show the sender and changes, then commit records against the prior tip.
+net.replace(next)
+```
+
+Imports carry the public history, not signing authority. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.

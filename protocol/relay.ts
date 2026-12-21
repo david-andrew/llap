@@ -15,7 +15,7 @@ export async function relay(file: string, dev = false) {
   try {
     for (const row of db.prepare('SELECT n,id,wire FROM log ORDER BY n').iterate()) {
       if (row.n !== net.events.size + 1) throw Error('Missing history position.')
-      const e = await net.ingest(parseJson(String(row.wire)))
+      const e = await net.replay(parseJson(String(row.wire)))
       if (e.id !== row.id || row.n !== net.events.size)
         throw Error('Stored event ID or position mismatch.')
     }
@@ -119,16 +119,14 @@ export async function relay(file: string, dev = false) {
       } catch (err) {
         const status =
           err instanceof StorageError ? 503 : err instanceof HistoryConflict ? 409 : 400
-        res
-          .status(status)
-          .json({
-            error:
-              err instanceof SyntaxError
-                ? 'Invalid JSON.'
-                : err instanceof Error
-                  ? err.message
-                  : 'Invalid event.',
-          })
+        res.status(status).json({
+          error:
+            err instanceof SyntaxError
+              ? 'Invalid JSON.'
+              : err instanceof Error
+                ? err.message
+                : 'Invalid event.',
+        })
       }
     },
   )
@@ -141,11 +139,9 @@ export async function relay(file: string, dev = false) {
       _next: express.NextFunction,
     ) => {
       const status = [400, 413, 415].includes(err.status ?? 0) ? err.status! : 500
-      res
-        .status(status)
-        .json({
-          error: status === 413 ? 'Record too large.' : 'Relay could not process the request.',
-        })
+      res.status(status).json({
+        error: status === 413 ? 'Record too large.' : 'Relay could not process the request.',
+      })
     },
   )
   app.use('/v1', (_req, res) => res.sendStatus(404))
@@ -155,9 +151,35 @@ export async function relay(file: string, dev = false) {
   async function pull(base: string) {
     const peer = peers.get(base) ?? { cursor: 0, view: new Network() }
     const batch: Wire[] = []
-    const cursor = await sync(peer.view, base, peer.cursor, (w) => batch.push(w))
-    for (const w of batch) await append(w, false)
-    peers.set(base, { cursor, view: peer.view })
+    const source = peer.view.copy()
+    const cursor = await sync(source, base, peer.cursor, (w) => batch.push(w))
+    const original = net.tip
+    const staged = net.copy()
+    const records = []
+    for (const w of batch) {
+      const prior = staged.events.size
+      const e = await staged.replay(w)
+      if (staged.events.size > prior) records.push(e)
+    }
+    if (records.length) {
+      if (original !== net.tip)
+        throw new HistoryConflict('Local log advanced while syncing. Retry the transfer.')
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        let position = net.events.size
+        for (const e of records) {
+          if (add.run(++position, e.id, JSON.stringify(wireOf(e))).changes !== 1)
+            throw new Error('Could not save a peer record.')
+        }
+        db.exec('COMMIT')
+      } catch (error) {
+        if (db.isTransaction) db.exec('ROLLBACK')
+        throw error
+      }
+      net.replace(staged)
+      for (const res of listeners) res.write('data: ' + net.events.size + '\n\n')
+    }
+    peers.set(base, { cursor, view: source })
   }
   return {
     app,

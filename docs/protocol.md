@@ -51,7 +51,7 @@ Social records are a reference application vocabulary. A graph-only client must 
 * GET /v1/events?after=0 returns {events, next, more, previous, tip}. Use the returned integer next with the same relay only. Repeat while more is true. Replay entries in order. Keep cursors synchronized with validated state. Start at zero with a new client. A page holds at most 100 events. Start with a null checkpoint. To extend it compute base64url(SHA-256(UTF-8(“llap.log.v1” + LF + prior + LF + event ID))), substituting an empty string for null prior. The previous and tip fields must match the local checkpoint before and after this page. A mismatch indicates an inconsistent prefix and requires review. This is a local consistency check, not an attestation of completeness. The reader validates a whole refresh before replacing its view. The reference reader caps each response at 1,600,000 bytes and each refresh at 25,000 records.
 * POST /v1/events accepts one wire object as application/json up to 500 KiB and returns {id}. A 400 indicates invalid input or incompatible state. Refresh and review the action before re-signing. The reference rate limit is 90 submissions per remote IP per minute. A 429 means retry later. A 409 is a stale author tip. A 503 means a write failed. New events reach memory and subscribers only after durable storage succeeds.
 * GET /v1/updates is an event stream carrying the current log size as decimal text. Treat it as a hint and fetch the missing signed events. No bearer tokens are required.
-* Configured repeaters pull, verify and deduplicate. A relay may withhold records, serve conflicting views or fall behind. Divergent author tips or different ordering of dependent events can stall replication. There is no fork resolution in this draft. Use one writer per profile, choose relay peers deliberately, and verify against more than one source for important decisions.
+* Configured repeaters pull, verify and deduplicate. A relay may withhold records, serve conflicting views or fall behind. Replicas may order different authors differently. Recheck merges, revocations and conflicting keys as specified below. Use one writer per profile, choose relay peers deliberately, and verify against more than one source for important decisions.
 * Signed bytes may be carried by other transports, but a receiver still needs history and current policy checks. This implementation ships HTTP and server-sent events. An SMS address is neither a credential nor evidence of a path.
 
 ## View and reporting policy
@@ -77,3 +77,25 @@ A relying service keeps a single-use request {v:1, origin, nonce, until} in its 
 The append-only log is public. Membership, revocations, all historical profile versions, reports, interactions, timestamps and ciphertext are enumerable even across disconnected components. The network filter is an application policy. A custom client can read public posts directly. Anyone can model arbitrary bytes as data outside the DM feature. No protocol can force unrelated services to obey its rules.
 
 The reference implementation materializes the full log in memory on each client and server. It is a small-network experiment. Do not accept untrusted public traffic before addressing storage exhaustion, moderation, history privacy, response limits, peer equivocation, key recovery, denial of service and independent implementation review. [Douceur's Sybil attack analysis](https://www.microsoft.com/en-us/research/publication/the-sybil-attack/) explains why multiple keys alone cannot establish distinct people.
+
+
+## Browser transfers and replica reconciliation
+
+An LLAP transfer is a JSON object with a signed header and records. All keys below are top-level.
+
+| Key | Value |
+| --- | --- |
+| format | llap/1 |
+| sender | A signing public key with a profile in this transfer |
+| tip | Digest of the complete ordered history as defined under Transport |
+| records | Number of events, 1–25,000 |
+| signature | Ed25519 over UTF-8 of `llap.transfer.v1`, LF and the canonical object containing only the four header fields above |
+| events | Array of signed wire objects in the order of the sender's log |
+
+Files carry plain JSON. Text and QR transfers use `llap:transfer:1:` followed by base64url of gzipped UTF-8 JSON. The reader caps inflated transfers at 24 MiB. Transfer only to people who should receive a copy of the entire public log, including past records and encrypted message envelopes. Private identity keys never belong in a transfer. A signature authenticates the sending key's snapshot. It does not establish that the snapshot is recent, complete, or true.
+
+Validate the container signature and record count. Independently verify and replay every event into a fresh graph. Reject missing ancestors, duplicate records, wrong senders, altered tips and unsupported formats. Merge only missing records in the order supplied into a staged copy. Keep local records the other party lacks. A failed import must leave the previous view intact. Use a conditional durable write against the previous local tip before publishing the new view. Relay pulls also stage the complete batch before a single SQLite transaction.
+
+Fresh submissions use `Network.ingest(wire, true)`. `Network.replay` is for historical streams. Both verify the same signatures. Replication can encounter an interaction that no longer has a path, a removed parent, or an older meeting after a cut. Preserve the signed bytes to continue that author's chain and mark the record archived. Do not deliver archived messages or show archived content. Applications iterate `activeEvents()` and still check current paths. Concurrent interactions may be hidden on one replica. History preservation does not imply identical content delivery.
+
+Within one pair and cut epoch, process confirmations in ascending order by signed time then ASCII event ID. A new statement replaces the same side's unmatched half. Consume both sides once when their times differ by less than ten minutes. Clear the pending halves and check-in history when either side cuts. Two valid signatures by the same author over different successors of a known predecessor, including two genesis profiles, are evidence of a fork. On historic import, quarantine that author, retain the evidence and stop trusting or routing through that key. Do not choose the newest timestamp to resolve it. A stale online submission returns 409 instead of publishing a fork. Never let a record referring to another user's predecessor suspend that other user.

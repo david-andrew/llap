@@ -16,7 +16,9 @@
     "./network": "./dist/protocol/network.js",
     "./relay": "./dist/protocol/relay.js",
     "./membership": "./dist/protocol/membership.js",
-    "./extensions": "./dist/protocol/extensions.js"
+    "./extensions": "./dist/protocol/extensions.js",
+    "./transfer": "./dist/protocol/transfer.js",
+    "./codec": "./dist/protocol/codec.js"
   },
   "dependencies": {
     "express": "^5.3.0",

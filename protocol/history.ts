@@ -45,7 +45,7 @@ export async function sync(net: Network, base = '', cursor = 0, onEvent?: (w: Wi
     if (records.length + page.events.length > maxBatch) throw Error('Too many events for one sync.')
     for (const wire of page.events) {
       const prior = next.events.size
-      const e = await next.ingest(wire)
+      const e = await next.replay(wire)
       if (next.events.size === prior) throw Error('Repeated entry in relay history.')
       records.push(wireOf(e))
     }

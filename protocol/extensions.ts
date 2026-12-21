@@ -13,7 +13,7 @@ export function extension<T>(namespace: string, parse: (input: unknown) => T) {
     read(net: Network, viewer: string) {
       const paths = net.paths(viewer)
       const result: { author: string; id: string; time: number; value: T }[] = []
-      for (const { body, author, id, time } of net.events.values()) {
+      for (const { body, author, id, time } of net.activeEvents()) {
         if (!paths.has(author) || body.type !== 'app' || body.namespace !== namespace) continue
         try {
           result.push({ author, id, time, value: parse(JSON.parse(body.data)) })
