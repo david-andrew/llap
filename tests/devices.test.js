@@ -215,3 +215,85 @@ test('conflicting votes and reports by separate active devices reduce to one det
   await send(one, secondary, { type: 'report', to: peer.id, reason: null })
   assert.equal(one.reports.size, 0)
 })
+
+test('a grant and its signed history on either copy of a lost original never strand a healthy contact', async () => {
+  const { net, root, peer, add } = await setup()
+  await send(net, root, { type: 'meet', to: peer.id, epoch: [] })
+  await send(net, peer, { type: 'meet', to: root.id, epoch: [] })
+  const other = net.copy()
+  const first = await send(other, root, post('One copy of the original'))
+  const linked = await add()
+  const item = await send(net, linked, post('Linked elsewhere'))
+  const { prepareMail, validateMail } = await import('../protocol/mail.js')
+  const mail = await send(
+    net,
+    peer,
+    await prepareMail(net, peer, [root.id, peer.id], { mode: 'message', text: 'On the way' }),
+  )
+  const sent = await send(
+    net,
+    linked,
+    await prepareMail(net, linked, [peer.id, root.id], { mode: 'message', text: 'See you soon' }),
+  )
+  const last = await send(net, peer, post('News from an unrelated stream'))
+  for (const [a, b] of [
+    [other, net],
+    [net, other],
+  ]) {
+    const { next } = await merge(a, b)
+    assert.deepEqual(next.forks.get(root.id), [first.id, linked.grant].sort())
+    const expected = [...next.events.keys()].sort()
+    const roundTrip = (await unpack(JSON.stringify(await pack(next, peer)))).net
+    for (const view of [next, roundTrip]) {
+      assert.deepEqual([...view.events.keys()].sort(), expected)
+      assert.ok(!canSign(view, root) && !canSign(view, linked))
+      assert.equal(view.canMessage(peer.id, root.id), false)
+      assert.ok(!ids(view).includes(item.id) && !ids(view).includes(sent.id))
+      assert.equal(view.heads.get(peer.id), last.id)
+      assert.ok(ids(view).includes(last.id))
+      assert.ok(view.events.has(mail.id))
+      assert.throws(() => validateMail(view, mail, false))
+      const signed = await net.make(linked, post('Offline'))
+      await assert.rejects(view.ingest(signed))
+      await assert.rejects(view.replay({ ...signed, grant: first.id }))
+      const unrelated = await identity()
+      await assert.rejects(
+        view.replay(
+          await sign(
+            { ...unrelated, id: root.id, device: unrelated.id, grant: linked.grant },
+            linked.grant,
+            post('Another device'),
+          ),
+        ),
+      )
+    }
+  }
+})
+
+test('a first delegated record and a primary successor can share a predecessor without being competing primary records', async () => {
+  const { root, net, secondary, peer } = await setup()
+  const other = net.copy()
+  const link = await send(net, secondary, { type: 'meet', to: peer.id, epoch: [] })
+  await send(net, peer, { type: 'meet', to: root.id, epoch: [] })
+  const first = await send(net, root, { type: 'report', to: peer.id, reason: 'Spam' })
+  const target = await send(net, peer, post('Neighborhood meal'))
+  await send(net, secondary, { type: 'vote', parent: target.id, value: 1 })
+  const second = await send(other, root, post('Independent history'))
+  assert.equal(first.prev, link.prev)
+  assert.ok(net.canMessage(root.id, peer.id))
+  assert.equal(net.reports.size, 1)
+  assert.equal(net.votes.size, 1)
+  assert.equal(net.forks.size, 0)
+  for (const [a, b] of [
+    [other, net],
+    [net, other],
+  ]) {
+    const { next } = await merge(a, b)
+    assert.deepEqual(next.forks.get(root.id), [first.id, second.id].sort())
+    assert.equal(next.votes.size, 0)
+    assert.equal(next.reports.size, 0)
+    assert.equal(next.checked.size, 0)
+    assert.equal(next.edges.get(root.id).size, 0)
+    assert.equal(next.canMessage(root.id, peer.id), false)
+  }
+})

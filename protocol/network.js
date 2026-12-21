@@ -230,11 +230,10 @@ export class Network {
     const a = e.author
     if (!this.forks.has(a)) {
       const sibling = [...this.events.values()].find(
-        (v) => v.id !== e.id && v.author === a && v.prev === e.prev,
+        (v) => v.v === 1 && v.id !== e.id && v.author === a && v.prev === e.prev,
       )
       this.forks.set(a, [sibling?.id ?? this.heads.get(a), e.id].sort())
-      for (const other of this.edges.get(a) ?? []) this.edges.get(other)?.delete(a)
-      this.edges.get(a)?.clear()
+      this.rebuildDeviceEffects()
     }
   }
   validate(e, fresh, historical = false) {

@@ -5,7 +5,7 @@
 import { id, matches, literal, string, sortedKeys } from './fields.js'
 import { utf, parseJson } from './codec.js'
 import { sealEnvelope, unseal, retainKey } from './envelope.js'
-import { canSign } from './devices.js'
+import { canSign, archivedGrant } from './devices.js'
 import { recipientSlots, audienceSlots, checkAudience } from './audience.js'
 export { recipientSlots }
 
@@ -63,7 +63,11 @@ export function validateMail(net, e, historical) {
   )
     throw Error('A message must include its sender and all listed profiles.')
   for (const slot of actual) {
-    if (!members.includes(slot) && !members.includes(net.devices.get(slot)?.owner))
+    if (
+      !members.includes(slot) &&
+      !members.includes(net.devices.get(slot)?.owner) &&
+      !(historical && members.includes(archivedGrant(net, slot)?.author))
+    )
       throw Error('Unknown message recipient.')
   }
   if (!historical) {

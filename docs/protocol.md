@@ -84,6 +84,8 @@ A delegated wire record includes the same fields as v1 plus device (the signing 
 
 If a replay shows two valid successors in one device stream, suspend that grant and remove its effects pending a primary checkpoint. Keep unrelated streams active. Once revoked, only the exact primary-selected prefix may have effects. Apply the same body validation when replaying each branch. Retain the evidence in history. A conflict on the primary still freezes the entire profile. For a vote or report on the same subject from several devices, use the greatest pair (time, event ID) in ascending numeric time and ASCII ID order, including withdrawals.
 
+If an original key forks, identify both conflicting records on the primary stream. A first delegated record also names the grant as its predecessor and is never evidence of a primary fork. Exclude all effects of the suspended author from active indexes. A grant preserved only on the archived branch can explain historical device signatures and message recipient slots. Check the actual signed grant, author, delegated key, allowed operation and predecessor in that stream. Retain these device records without effects and never derive active permissions from the archived grant. This lets unrelated signers continue their own chains in either replay order.
+
 When a secondary signs a transfer, use `llap/2`, include device and grant in the header, and use `llap.transfer.v2` for the signature prefix. Check the signer against the verified history and the receiver's local view. Older clients that cannot check the new shapes must stop and request an upgrade. A revocation must reach other devices before they can enforce it. It cannot retract delivered content or wipe a device.
 
 ### Pair a new device

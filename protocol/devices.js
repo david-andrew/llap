@@ -44,10 +44,10 @@ export function signingHead(net, owner, slot = owner) {
 }
 
 export function compareCopies(local, other, owner, slot = owner) {
+  if (local.forks.has(owner) || other.forks.has(owner)) return 'conflict'
   const a = signingHead(local, owner, slot)
   const b = signingHead(other, owner, slot)
   if (!a || !b) return 'unknown'
-  if (local.forks.has(owner) || other.forks.has(owner)) return 'conflict'
   if (slot !== owner) {
     const states = [local, other].map((net) => net.devices.get(slot).state)
     if (states.includes('revoked')) return 'revoked'
@@ -90,13 +90,30 @@ export function checkControl(net, e) {
       throw Error('The device checkpoint is missing.')
   }
 }
+// A grant found only on a quarantined primary stream can explain a signed
+// historical record. It must never become a device or authorize a new write.
+export function archivedGrant(net, id) {
+  if (!net.archived.has(id)) return
+  const e = net.events.get(id)
+  if (
+    e?.v === 1 &&
+    net.forks.has(e.author) &&
+    e.body.type === 'device' &&
+    e.body.action === 'grant'
+  )
+    return e
+}
 export function checkDevice(net, e) {
   const device = deviceFor(net, e.author, e.device, e.grant)
-  if (!device) throw Error('This key has no matching device permission.')
+  if (!device) {
+    const evidence = archivedGrant(net, e.grant)
+    if (evidence?.author !== e.author || evidence.body.key !== e.device)
+      throw Error('This key has no matching device permission.')
+  }
   if (!deviceAllowed(e.body.type)) throw Error('Use your original device for this action.')
   if (e.prev !== e.grant && net.events.get(e.prev)?.grant !== e.grant)
     throw Error('The previous device record is missing.')
-  if (device.state !== 'active' || net.forks.has(e.author))
+  if (!device || device.state !== 'active' || net.forks.has(e.author))
     throw new DeviceInactive('This device’s access has stopped.')
   if (device.head !== e.prev)
     throw new DeviceConflict('A different version was signed by this device.')
