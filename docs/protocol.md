@@ -95,6 +95,23 @@ Show raw counts by position, including uncertainty and the viewer. Omit the view
 
 For example, four people two hops away through one friend agree and one direct contact disagrees. The agreeing group together has weight 0.5 and the direct contact has weight 1. The raw count is 4 to 1 and weighted agreement is one third. Distance and first links are design choices. People may share a source, coordinate responses or know less than someone further away. Silence adds no evidence. Always offer the competing arguments and an explanation of what counted. Beware of confirmation bias when choosing local display filters.
 
+## Community translation extension
+
+Use the namespace `llap.translations.v1`. The source is always a specific public post, reply, claim or argument identified by its signed event ID. Exclude reports, review threads about reports, private messages and missing, hidden or withdrawn originals. Only use events in the viewer's current graph. Require mutual paths between viewer and contributors, between contributors and original author, and between a reviewer and the translator. Check post ancestors. Recompute on changes to links, blocks, active versions, mutes and withdrawals.
+
+| type | Other fields | Meaning |
+| --- | --- | --- |
+| request | target, language, active, revision | Express or cancel demand for this exact language and original |
+| version | target, language, text (1–3,500), optional note (1–240) | One proposed translation. Preserve the original alongside it |
+| thanks | version, active, revision | A reader other than the translator marks a specific translation helpful, or takes back that mark |
+| withdraw | version | Only the translator can retire a version. Hide the associated evaluations with it |
+
+Use the same JSON, field, length and revision rules as the consensus extension. Here active is a boolean. For requests apply the revision separately per author, original and language. For thanks apply it per author and version. The author can publish alternatives. Treat every version as a distinct work for review and never transfer votes between versions. Requests stay active until the requester cancels them. A request and its language are public records. Publishing a version never requires a request.
+
+Language uses a [BCP 47](https://www.w3.org/International/articles/language-tags/) subset of at most 63 ASCII characters. Send the canonical form from [Intl.getCanonicalLocales](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/getCanonicalLocales) with a 2–3 letter lowercase language, optional title-case four-letter script, optional uppercase two-letter or three-digit region, then optional lowercase variants (5–8 alphanumerics or one digit and three alphanumerics). Separate subtags with hyphens. Omit extensions and private preferences. Group by the exact wire string. A language tag is a contributor assertion and cannot establish fluency.
+
+Each criterion is a consensus axis naming one version ID. People can suggest new criteria, argue about them and assess each one separately. There is no fixed list or universal translation score. If showing credit, count distinct original and language pairs with at least one current thanks from another visible profile for one of that translator's active versions. Credit does not unlock any privilege or increase a reviewer's weight.
+
 ## Message protection
 
 Apply X25519 using the sender and receiver message keys. Derive an AES-256-GCM key with HKDF-SHA-256, 32 zero salt bytes and UTF-8 info `llap.dm.v1/AUTHOR/RECIPIENT` with the two literal IDs substituted. Use a fresh random 12-byte IV, UTF-8 plaintext, no extra authenticated data, and append the 16-byte tag to the ciphertext. Sign the enclosing event as usual. Browser and Node use Web Crypto. See [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032) and [AES-GCM parameters](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams).

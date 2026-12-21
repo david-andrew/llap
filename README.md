@@ -117,6 +117,10 @@ for (const point of view.roots) {
 
 Read [how the tally works](docs/protocol.md#interpreting-agreement). The same API can attach independent criteria to someone else's translation or open a review of an active report.
 
+## Translate a public statement
+
+The [translation module](protocol/translations.js) groups requests by original event and language. Use `translations(net, myPublicKey).requested` for a volunteer queue. Each submitted version has a separate set of consensus criteria and reader acknowledgments. Read the [wire format and privacy rules](docs/protocol.md#community-translation-extension).
+
 ## Read words aloud
 
 Use `meetingFingerprint(a, b, net.epoch(a, b))` from [words.js](protocol/words.js) once both profiles have been exchanged. Display `displayWords(print, wordList(text))` with the [same language](words/) on both devices, or `print.hex` as a fallback. Both participants can compare the words in order. These words are public. They do not authorize actions or recover keys. See [the specification](docs/protocol.md#human-readable-comparison) and [example](docs/comparison.json).
