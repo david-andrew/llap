@@ -1,0 +1,14 @@
+node_modules/
+dist/
+data/
+*.sqlite*
+.env*
+*.302backup
+
+*.pem
+*.key
+*.db*
+*.log
+.DS_Store
+playwright-report/
+test-results/

@@ -1,0 +1,80 @@
+# 🖖 LLAP
+
+**An open protocol for turning in-person meetings into two-way links.**
+
+LLAP stands for Local Link Attestation Protocol. Each participant starts a network with a single public key. When two people meet, they compare their codes and each signs a statement. An app can then answer “How am I connected to this person?” without asking a global identity provider.
+
+Two signatures establish that the keys made those statements. People can lie, automate an account, share devices, or own many keys. A path alone is weak evidence of personhood. Anyone can start an independent graph and choose their own starting point.
+
+**Experimental v1 draft.** For small, consenting test groups with disposable identities. The relay log is public, including past links, reports and message metadata. Read the [protocol and limitations](docs/protocol.md) before using it. The design has not had an independent security review.
+
+## Run your own relay
+
+Use Node 24.12+ with npm. Run these commands in this checkout.
+
+```sh
+npm ci
+npm run build
+npm test
+npm start
+```
+
+The server listens on http://127.0.0.1:3020. SQLite stores signed events in `data/relay.sqlite`. Use a separate database for each process. Change `HOST`, `PORT` or `DB` as needed. Use a trusted HTTPS reverse proxy for other devices. Leave response buffering off for the event stream.
+
+The relay is independent of 302.social. Try a second copy in another terminal.
+
+```sh
+PORT=3021 DB=data/second.sqlite PEERS=http://127.0.0.1:3020 npm start
+```
+
+Every 15 seconds the second relay pulls signed history from the first. Set a comma-separated list of base URLs to pull from multiple peers. Configure both directions for two-way sharing. Only configure operators you trust with bandwidth, hosting and availability. Start with one writable source. Concurrent writes on separate replicas can conflict and pause ingestion. There is no automatic peer discovery, conflict consensus or guaranteed global revocation.
+
+## Read a network from another app
+
+After building, install this local package with `npm install ../llap` in a sibling project. Use ESM. In 302.social, Settings → Copy public profile key gives you a starting key.
+
+```js
+import { Network, sync } from 'llap/network'
+
+const net = new Network()
+let cursor = await sync(net, 'http://127.0.0.1:3020')
+const path = net.paths(myPublicKey).get(otherPublicKey)
+console.log(path?.map(id => net.people.get(id).name) ?? 'No path')
+console.log(net.concerns(myPublicKey, otherPublicKey))
+
+// Keep this cursor with this relay and this in-memory view only.
+cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
+```
+
+## Verify account control
+
+A profile ID is public. Someone typing it into a login form proves nothing. Use a one-time challenge and check a fresh local graph. The [working example](examples/check.ts) takes the relay URL, your own trusted root key and the requesting app's HTTPS origin.
+
+```sh
+node examples/check.ts http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://example.org
+```
+
+Paste the request into 302.social under Settings → Verify for another app. Paste the response back into the original terminal. Only use requests you initiated. A malicious party can claim any origin in a pasted request. This is a demonstration of account control and graph lookup and is unsuitable as a phishing-resistant sign-in flow.
+
+## Extend it
+
+`llap/extensions` supplies a small, typed interface. Register a parser locally and publish a signed event. Applications choose which namespaces they read. The poll extension in 302.social uses this same interface.
+
+```js
+import { extension } from 'llap/extensions'
+const notices = extension('org.example.notice.v1', value => {
+  if (typeof value !== 'string' || value.length > 140) throw Error('Invalid notice')
+  return value
+})
+const wire = await net.make(myLocalIdentity, notices.event('Meet at noon'))
+const response = await fetch('http://127.0.0.1:3020/v1/events', {
+  method: 'POST',
+  headers: {'Content-Type':'application/json'},
+  body: JSON.stringify(wire)
+})
+if (!response.ok) throw Error(await response.text())
+cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
+console.log(notices.read(net, myLocalIdentity.id))
+```
+
+Use `identity()` from `llap/events` for a new app-owned identity. Protect the private fields locally. Publish a profile with `net.make(identity, {type:'profile', name, bio:'', box:identity.box})` before other events. Never request a 302.social backup or a private key from another app.
