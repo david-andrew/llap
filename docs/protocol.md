@@ -428,6 +428,18 @@ Fresh submissions use `Network.ingest(wire, true)`. `Network.replay` is for hist
 
 Within one pair and cut epoch, process confirmations in ascending order by signed time then ASCII event ID. A new statement replaces the same side's unmatched half. Consume both sides once when their times differ by less than ten minutes. Clear the pending halves and check-in history when either side cuts. Two valid signatures by the same author over different successors of a known predecessor, including two genesis profiles, are evidence of a fork. On historic import, quarantine that author, retain the evidence and stop trusting or routing through that key. Do not choose the newest timestamp to resolve it. A stale online submission returns 409 instead of publishing a fork. Never let a record referring to another user's predecessor suspend that other user.
 
+### Multi-part QR updates
+
+Use this optional transport when a text update is too dense for one scan. A device displaying codes exposes the same data as sending the full text. Ask the sender before sharing, keep a file option for older clients and large updates, and allow pausing or stepping through the codes by hand.
+
+1. Start with the complete, unmodified text `llap:KIND:1:…` of a public transfer (`transfer`), encrypted conversation (`delivery` or `changes`) or encrypted device update or approval (`private`). Never put a backup, a device key or a meeting invitation in these codes.
+2. Encode the text as UTF-8. Split the resulting 337 to 43,008 bytes into 336-byte pieces, with the last piece between 1 and 336 bytes. Compute DIGEST as unpadded base64url of SHA-256 over the full UTF-8 byte string.
+3. Display one QR code per piece with ASCII contents `llap:qr:1:KIND:DIGEST:INDEX:COUNT:PIECE`. INDEX runs from 1 to COUNT. Both are decimal without leading zeros. COUNT is 2 to 128. PIECE is canonical unpadded base64url of the bytes of this piece. A code has at most 520 characters.
+4. Accept only kinds expected in the current screen. Pin one kind, digest and count on the first valid code. Accept the pieces in any order. Ignore exact duplicates. Reject a different set or a conflicting piece without replacing the current set. Keep one bounded collection in memory. Clear it on cancellation, leaving the screen or five minutes after the first code. Repeats do not extend that time.
+5. Only on receiving every piece, concatenate their bytes in order, check the digest, decode strict UTF-8 without stripping a byte order mark and check the complete prefix against KIND. Discard a failed set. The digest only groups pieces. Pass the assembled text through the original sender, signature, authorization, expiry, decryption and replay checks for that kind before accepting anything. Scanning codes never signs a link or approves a device.
+
+Framing example only. The ASCII text `llap:transfer:1:` followed by 321 uppercase A characters has 337 bytes. Its final code is `llap:qr:1:transfer:YHfPTfSwQbdwoPP0cXfp37ORPB_h80JH1UJZEDx0w9w:2:2:QQ`. This example exercises the framing only. It contains no signed history.
+
 ## Permission to use the specification
 
 The LLAP specification and accompanying public test vectors are dedicated to the public domain under [CC0 1.0 Universal](CC0-1.0.txt). You can write an independent implementation, translate these documents and use the fixtures without obtaining permission. CC0 includes a fallback license where the waiver is ineffective. It does not grant patent or trademark rights.

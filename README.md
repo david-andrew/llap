@@ -295,6 +295,23 @@ net.replace(next)
 
 Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
 
+An optional [series of smaller QR codes](docs/protocol.md#multi-part-qr-updates) carries 337 to 43,008 bytes without a file service. Display each string from `await splitQr(text)` in turn. Keep the whole text available to copy. Limit the receiver to the kind of update the person expects.
+
+```js
+import { QrReader } from './protocol/qr-parts.js'
+import { readTransferText } from './protocol/transfer.js'
+
+const scanner = new QrReader(['transfer'])
+async function scan(code) {
+  const { have, count, next, value } = await scanner.read(code)
+  if (!value) return { have, count, next }
+  return { packet: await readTransferText(value) }
+}
+// Call scanner.reset() on cancellation, expiry or when leaving the screen.
+```
+
+The scanner accepts repeats and out-of-order codes. Keep one collection per scan and clear it after five minutes. The normal update reader still checks the assembled text and signatures. The [framing module](protocol/qr-parts.js) also supports encrypted conversation and device updates.
+
 ## Live connections
 
 Use [rendezvous.js](protocol/rendezvous.js) with an explicitly selected room service to connect two known devices. [live.js](protocol/live.js) authenticates the signed negotiation against each local graph. [channel.js](protocol/channel.js) frames bounded messages and reconciles missing signed events. The transport requires a browser with WebRTC support. See the [wire format, room commands and privacy limits](docs/protocol.md#optional-live-transport). An application must decide what to share, request consent and end connections when authorization changes.
