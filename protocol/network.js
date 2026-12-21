@@ -4,6 +4,7 @@
 
 import { canon, hash, encode, codeFor, sign, verify } from './events.js'
 import { paths, gateways, invalidate } from './routes.js'
+import { validateMail } from './mail.js'
 import {
   currentDevice,
   deviceAllowed,
@@ -193,7 +194,7 @@ export class Network {
         }
       }
       try {
-        this.validate(event, mode === 'fresh')
+        this.validate(event, mode === 'fresh', mode === 'replay')
       } catch (error) {
         if (mode !== 'replay') throw error
         if (error instanceof Superseded) archive = true
@@ -235,7 +236,7 @@ export class Network {
       this.edges.get(a)?.clear()
     }
   }
-  validate(e, fresh) {
+  validate(e, fresh, historical = false) {
     const { author: a, body: b, time } = e
     if (time > Date.now() + 120000 || (fresh && b.type === 'meet' && time < Date.now() - windowMs))
       throw Error('Check your clock and try again.')
@@ -243,6 +244,13 @@ export class Network {
       throw new HistoryConflict('This profile changed. Refresh and try again.')
     if (!this.people.has(a) && b.type !== 'profile') throw Error('Create your profile first.')
     if (b.type === 'device') checkControl(this, e)
+    if (b.type === 'mail') {
+      validateMail(this, e, historical)
+      if (!this.canConverse(b.members))
+        throw new Superseded('Every participant needs a current path to every other participant.')
+      if (this.messages.has('mail/' + a + '/' + b.box.ephemeral))
+        throw Error('Message already sent.')
+    }
     if ('to' in b) {
       if (!this.people.has(b.to) || b.to === a) throw Error('Choose another person with a profile.')
       if (b.type === 'dm' && !this.canMessage(a, b.to))
@@ -427,6 +435,9 @@ export class Network {
         this.messages.add(stamp)
         break
       }
+      case 'mail':
+        this.messages.add('mail/' + a + '/' + b.box.ephemeral)
+        break
     }
     this.events.set(e.id, e)
     this.advance(e)

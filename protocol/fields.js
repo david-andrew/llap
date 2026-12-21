@@ -59,6 +59,26 @@ export const binary =
   }
 export const id = binary(32)
 export const signature = binary(64)
+export function sortedKeys(list, min, max, get) {
+  if (!Array.isArray(list) || list.length < min || list.length > max) return false
+  for (let i = 0; i < list.length; i++) {
+    const key = get(list[i])
+    if (!id(key) || (i && get(list[i - 1]) >= key)) return false
+  }
+  return true
+}
+export const envelope =
+  (maxBytes, maxKeys = 72) =>
+  (value) =>
+    matches(value, {
+      ephemeral: id,
+      salt: id,
+      iv: binary(12),
+      keys: (list) =>
+        sortedKeys(list, 1, maxKeys, (item) => item?.slot) &&
+        list.every((item) => matches(item, { slot: id, wrapped: binary(40) })),
+      cipher: binary(17, maxBytes + 16),
+    })
 export const instant = (value) => Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
 const text = (length) => string(length, true)
 const personName = (value) =>
@@ -103,6 +123,11 @@ function body(value) {
       return shape({ parent: id })
     case 'dm':
       return shape({ to: id, iv: binary(12), cipher: binary(17, 9000) })
+    case 'mail':
+      return shape({
+        members: (list) => sortedKeys(list, 2, 8, (key) => key),
+        box: envelope(256 * 1024),
+      })
     case 'app':
       return shape({
         namespace: (v) => string(80)(v) && /^[a-z][a-z0-9.-]{1,79}$/.test(v),

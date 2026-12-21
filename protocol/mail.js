@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+import { id, matches, literal, string, sortedKeys } from './fields.js'
+import { utf, parseJson } from './codec.js'
+import { sealEnvelope, unseal, retainKey } from './envelope.js'
+import { canSign, devicesFor } from './devices.js'
+
+export const maxMembers = 8
+export const maxLetter = 64000
+const byteLimit = 256 * 1024
+const context = (author, members) => ({ purpose: 'mail', author, members })
+const allowedTitle = (limit) => (text) =>
+  string(limit, true)(text) && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(text)
+const optional = { reply: id, group: allowedTitle(64) }
+function validText(data, members) {
+  if (
+    !matches(data, { mode: literal('message'), text: string(2000, true) }, optional) &&
+    !matches(
+      data,
+      { mode: literal('letter'), subject: allowedTitle(150), text: string(maxLetter, true) },
+      optional,
+    )
+  )
+    throw Error('Check the length, message and subject.')
+  if (members.length === 2 && data.group) throw Error('Only groups have a group name.')
+  return data
+}
+export function roster(members) {
+  if (!Array.isArray(members)) throw Error('Select the people you want to talk with.')
+  const sorted = [...members].sort()
+  if (!sortedKeys(sorted, 2, maxMembers, (k) => k))
+    throw Error('Choose two to eight different profiles.')
+  return sorted
+}
+export const conversationId = (members) => roster(members).join('.')
+function slots(net, members) {
+  const keys = new Map()
+  for (const owner of members) {
+    const person = net.people.get(owner)
+    if (!person || net.forks.has(owner)) throw Error('One of these profiles is unavailable.')
+    keys.set(owner, person.box)
+    for (const entry of devicesFor(net, owner))
+      if (entry.state === 'active') keys.set(entry.grant, entry.box)
+  }
+  return keys
+}
+export async function prepareMail(net, me, members, data) {
+  const audience = roster(members)
+  if (!canSign(net, me) || !audience.includes(me.id) || !net.canConverse(audience))
+    throw Error('Everyone needs a current path to everyone else.')
+  const bytes = utf(JSON.stringify(validText(structuredClone(data), audience)))
+  if (bytes.length > byteLimit) throw Error('Shorten this letter and try again.')
+  const box = await sealEnvelope(context(me.id, audience), slots(net, audience), bytes)
+  return { type: 'mail', members: audience, box }
+}
+
+// A fresh send must cover exactly all current devices. A historical replay
+// may predate a grant or revocation and must still name real, known slots.
+export function validateMail(net, e, historical) {
+  const { members, box } = e.body
+  const actual = new Set(box.keys.map((p) => p.slot))
+  if (
+    !members.includes(e.author) ||
+    !members.every((key) => net.people.has(key) && actual.has(key)) ||
+    (e.v === 2 && !actual.has(e.grant))
+  )
+    throw Error('A message must include its sender and all listed profiles.')
+  for (const slot of actual) {
+    if (!members.includes(slot) && !members.includes(net.devices.get(slot)?.owner))
+      throw Error('Unknown message recipient.')
+  }
+  if (!historical) {
+    const expected = slots(net, members)
+    if (expected.size !== actual.size || [...expected.keys()].some((slot) => !actual.has(slot)))
+      throw Error('The device list changed. Refresh before sending.')
+  }
+}
+export function canOpen(net, me, e) {
+  return (
+    e?.body.type === 'mail' &&
+    net.events.get(e.id) === e &&
+    !net.withdrawn.has(e.id) &&
+    !net.archived.has(e.id) &&
+    canSign(net, me) &&
+    e.body.members.includes(me.id) &&
+    net.canConverse(e.body.members)
+  )
+}
+export async function openMail(net, me, e, retained) {
+  if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  const { members, box } = e.body
+  const bytes = await unseal(context(e.author, members), box, me, retained)
+  const decoded = validText(parseJson(bytes, byteLimit), members)
+  if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  return Object.freeze(decoded)
+}
+export async function messageKeyForSync(net, me, e) {
+  if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  const { members, box } = e.body
+  return retainKey(context(e.author, members), box, me)
+}

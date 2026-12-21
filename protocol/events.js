@@ -75,6 +75,12 @@ export async function verify(input) {
     throw Error('Signature could not be verified.')
   const id = encode(await hash(canon(parsed)))
   if (data.body.type === 'meet') Object.freeze(data.body.epoch)
+  if (data.body.type === 'mail') {
+    Object.freeze(data.body.members)
+    for (const item of data.body.box.keys) Object.freeze(item)
+    Object.freeze(data.body.box.keys)
+    Object.freeze(data.body.box)
+  }
   Object.freeze(data.body)
   return Object.freeze({ ...parsed, id })
 }

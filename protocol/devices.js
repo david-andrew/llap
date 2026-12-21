@@ -5,7 +5,7 @@
 // A profile's original key is the authority. Each secondary signing device
 // gets one linear substream. The original signing secret is never copied.
 export const maxDevices = 8
-const secondary = new Set(['meet', 'post', 'reply', 'remove', 'vote', 'report', 'app'])
+const secondary = new Set(['meet', 'post', 'reply', 'remove', 'vote', 'report', 'app', 'mail'])
 export class DeviceInactive extends Error {}
 export class DeviceConflict extends Error {}
 

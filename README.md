@@ -102,6 +102,10 @@ Imports carry the public history only. Signing keys stay on the device. Send an 
 
 A primary signs grants for independent signing and message keys. Each grant has its own stream, so offline posts merge without competing for the profile head. Use [devices.js](protocol/devices.js) and the [protocol rules](docs/protocol.md#additional-signing-devices). Verify device authorization through `net.ingest` or `net.replay` before treating a signed event as part of the network. Revocation affects peers after they receive it. It doesn’t erase copies. Keep the primary private keys on the original device and in a protected recovery backup.
 
+## Send messages and letters
+
+The [mail module](protocol/mail.js) uses the same identity and conversation for short messages and longer letters. Pass all profile IDs including your own to `prepareMail(net, me, members, {mode:'message', text:'Hello'})`, sign the returned body and publish it. Use mode `letter` and include subject for correspondence. The receiving client calls `openMail(net, me, verifiedEvent)`. Every member must have a current path to every other member. See the [wire format and limitations](docs/protocol.md#current-messages-and-letters) before use.
+
 ## Build a discussion around a claim
 
 Use [the consensus extension](protocol/consensus.js) for statements, evidence, counterarguments and ratings of individual points. Every client computes its own view. A rating has no effect on links, reports or account privileges.

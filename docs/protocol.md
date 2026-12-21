@@ -49,6 +49,8 @@ Fields below are required unless marked optional. Text lengths count UTF-16 code
 | cut | to, block boolean | Unlink and set own block state |
 | report | to, reason | Suspected bot, Spam, Harassment, Impersonation, or null to withdraw. One current report per author/subject. Require a path for new reports |
 | app | namespace, data 1–4096 | Namespace matches `^[a-z][a-z0-9.-]{1,79}$`. Parse only recognized schemas and never execute downloaded code |
+| device | action, grant fields or checkpoint | Primary key only. See additional signing devices below |
+| mail | members, box | A direct or group message or letter. All participants must have mutual reachability |
 | dm | to, iv, cipher | Require current reachability in both directions. Reject reused IV for this sender and recipient |
 | post | text 1–4000, topic 0–40, place 0–80, optional image and alt | Optional JPEG data URL ≤420,000 characters. Alt text ≤200 |
 | reply | parent, text 1–2000 | All ancestors must be visible and mutually reachable |
@@ -64,7 +66,7 @@ Version 1 keeps the profile signing key as the only authority for editing the pr
 * `{type:"device",action:"grant",key,box}` binds both new public keys to this account. Neither key can be the corresponding primary key or a previously granted key on this account. Keep at most eight additional non-revoked devices. Identify the grant by its event ID.
 * `{type:"device",action:"revoke",grant,keep}` stops the grant. The primary chooses an exact previously received device event ID for keep, or the grant ID to retain no events. The record and its ancestry must belong to that grant. This checkpoint, independent of wall clock, determines the accepted prefix. Discard effects of all other device events, even ones seen before the revocation. A revoked key cannot be reactivated.
 
-A delegated wire record includes the same fields as v1 plus device (the signing public key) and grant (the grant ID). Set v to 2. Keep author equal to the profile ID. Set prev to the grant ID on first use and the device stream's last record thereafter. The signature covers `llap.event.v2`, LF and the canonical unsigned object. The ID is the digest of the complete signed wire record as before. Each device has a separate head. Never advance the primary stream for a delegated record. Version 2 permits meet, report, post, reply, vote, remove and app. A well-formed signature alone proves no permission. Check the matching author, live grant, device key, operation, predecessor and body in the current graph.
+A delegated wire record includes the same fields as v1 plus device (the signing public key) and grant (the grant ID). Set v to 2. Keep author equal to the profile ID. Set prev to the grant ID on first use and the device stream's last record thereafter. The signature covers `llap.event.v2`, LF and the canonical unsigned object. The ID is the digest of the complete signed wire record as before. Each device has a separate head. Never advance the primary stream for a delegated record. Version 2 permits meet, report, post, reply, vote, remove, mail and app. A well-formed signature alone proves no permission. Check the matching author, live grant, device key, operation, predecessor and body in the current graph.
 
 If a replay shows two valid successors in one device stream, suspend that grant and remove its effects pending a primary checkpoint. Keep unrelated streams active. Once revoked, only the exact primary-selected prefix may have effects. Apply the same body validation when replaying each branch. Retain the evidence in history. A conflict on the primary still freezes the entire profile. For a vote or report on the same subject from several devices, use the greatest pair (time, event ID) in ascending numeric time and ASCII ID order, including withdrawals.
 
@@ -126,6 +128,26 @@ Language uses a [BCP 47](https://www.w3.org/International/articles/language-tags
 Each criterion is a consensus axis naming one version ID. People can suggest new criteria, argue about them and assess each one separately. There is no fixed list or universal translation score. If showing credit, count distinct original and language pairs with at least one current thanks from another visible profile for one of that translator's active versions. Credit does not unlock any privilege or increase a reviewer's weight.
 
 ## Message protection
+
+### Current messages and letters
+
+An immutable roster is an array of 2–8 distinct profile IDs including the author, sorted by ascending ASCII code. Always require paths from each member to every other member, both when sending and when displaying messages. Re-evaluate on any graph change. A roster change starts a separate conversation. Keep quoted replies in the same conversation. The signed mail body contains type, members and box. The context is the object `{purpose:"mail",author,members}`. Everyone who receives the public log can see who is speaking, when, the roster, which devices were addressed and approximate sizes.
+
+Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `message` and text of 1–2,000 units. A letter uses mode `letter`, subject of 1–150 units and text of 1–64,000 units. Both support an optional reply event ID. A group of three or more may include a group name of 1–64 units in group. Names and subjects exclude ASCII controls and bidirectional override and isolate controls. Parse unambiguously, validate fields again after opening and display as text only.
+
+### Envelopes
+
+Use standard [Web Crypto](https://www.w3.org/TR/WebCryptoAPI/) operations. This experimental combination requires independent review. Domain labels below mean UTF-8 of the literal label, one LF, and the canonical JSON value. Binary fields are unpadded base64url. Generate fresh keys and randomness for every envelope.
+
+1. Generate an ephemeral X25519 key pair, random 32-byte salt, random 12-byte iv and a random AES-256-GCM content key. Set ephemeral to the raw public key. Form header `{context,ephemeral,salt,iv}`.
+2. Include one slot per recipient key. For a new mail record use every member's primary ID with its profile box key, plus every active grant ID with its device box key. Sort unique slots by ASCII. A new record must use the exact current set. Replaying an older message requires all primary slots and only known grants of roster members, including the sender's grant if delegated. Refuse reuse of an author's envelope public key.
+3. For each slot compute X25519 with the ephemeral private key and that recipient's message public key. Use the resulting 32 bytes as HKDF-SHA-256 input, the envelope salt and the label `llap.wrap.v1` with `{header,slot}` as info. Derive a 256-bit AES-KW key. Use [AES key wrap](https://www.rfc-editor.org/rfc/rfc3394) on the raw content key. Each item of keys is `{slot,wrapped}` with 40 wrapped bytes.
+4. Encrypt the plaintext with the content key, iv and 128-bit authentication tag. Use the label `llap.envelope.v1` with `{context,ephemeral,salt,iv,keys}` as additional authenticated data. The box is `{ephemeral,salt,iv,keys,cipher}`. Append the authentication tag to the ciphertext in cipher. Authenticate the enclosing signed record and current permission before use.
+5. Recipients use their own slot, private message key and ephemeral public key to derive the same wrapping key, unwrap and authenticate the message. A missing slot means that device was absent when the message was sealed. An already-authorized device can explicitly deliver a historical content key to another device of that same profile inside an authenticated encrypted transfer. Never send those keys as public events.
+
+The profile and device message keys are long-lived. Compromise of one may expose all messages addressed to it. Revocation only stops future addressing once received by a sender. Offline or dishonest senders can retain stale keys. Participants can share their own copies.
+
+### Legacy direct messages
 
 Apply X25519 using the sender and receiver message keys. Derive an AES-256-GCM key with HKDF-SHA-256, 32 zero salt bytes and UTF-8 info `llap.dm.v1/AUTHOR/RECIPIENT` with the two literal IDs substituted. Use a fresh random 12-byte IV, UTF-8 plaintext, no extra authenticated data, and append the 16-byte tag to the ciphertext. Sign the enclosing event as usual. Browser and Node use Web Crypto. See [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032) and [AES-GCM parameters](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams).
 
