@@ -81,6 +81,10 @@ export function accessStore(db, net, origin) {
     try {
       const { changes } = disable.run(owner)
       cancel.run(owner)
+      if (
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='push_devices'").get()
+      )
+        db.prepare('DELETE FROM push_devices WHERE owner=?').run(owner)
       db.exec('COMMIT')
       return changes === 1
     } catch (error) {
@@ -132,13 +136,11 @@ export function accessStore(db, net, origin) {
     sessions.set(digest(token), { owner, grant, until })
     return { token, until, canInvite }
   }
+  function enrolled(owner, grant) {
+    return !!(validKey(owner, grant) && admitted.get(owner)?.active)
+  }
   function valid(session) {
-    return !!(
-      session &&
-      session.until > Date.now() &&
-      validKey(session.owner, session.grant) &&
-      admitted.get(session.owner)?.active
-    )
+    return !!(session && session.until > Date.now() && enrolled(session.owner, session.grant))
   }
   function authorize(header) {
     if (typeof header !== 'string' || !header.startsWith('Bearer ') || !id(header.slice(7))) return
@@ -154,5 +156,5 @@ export function accessStore(db, net, origin) {
     if (!valid(session) || session.grant !== null || !matches(body, {})) throw denied()
     return issue({ issuer: session.owner })
   }
-  return { challenge, login, valid, authorize, permits, invite, issue, revoke }
+  return { challenge, login, valid, enrolled, authorize, permits, invite, issue, revoke }
 }

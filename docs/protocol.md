@@ -158,6 +158,21 @@ Use a dedicated HTTPS origin. Plain HTTP is limited to literal loopback hosts fo
 
 An invitation-only service can include an optional `LLAP-Space` response header on authenticated `GET /v1/events` and expose the header to browser readers with `Access-Control-Expose-Headers`. The value is a JSON object `{bytes,byteLimit,records,recordLimit}` within 512 UTF-8 bytes. All fields are nonnegative safe integers and limits are positive. Usage counts all stored records and the sum of their UTF-8 JSON sizes. The two limits are for ordinary writes, exclusive of space reserved for safety actions. Usage can exceed these thresholds. Numbers may be stale or incorrect. Treat an absent or malformed report as unknown and do not use it to decide whether to accept data or authorize operations.
 
+### Optional chat alerts
+
+An invitation-only service can offer [Web Push](https://www.rfc-editor.org/rfc/rfc8030.html) for individual conversations. Alerts are an operator and device preference. They contribute nothing to graph access, signed history or private device sync.
+
+An authenticated `GET /v1/events` can expose a CORS-readable `LLAP-Alerts` header of at most 2,048 UTF-8 bytes. It holds JSON `{key,device,watches}`. Key is the uncompressed 65-byte P-256 public application server key. Device is null for no choices or SHA-256 of UTF-8 of the exact subscription endpoint for **this** profile and grant. Encode both using unpadded base64url. Watches is an array of at most 16 distinct `{event,until}` records. Each event is the ID of a verified mail in a selected conversation. Until is the expiry in Unix milliseconds. Ignore a malformed or absent header.
+
+Wait for explicit per-device consent. Explain the operator can learn the device endpoint, chosen conversations and activity. Ask the browser for a [user-visible subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe) restricted to this application server key. Never send browser subscription encryption keys. Use an authenticated `POST /v1/alerts` with a JSON body of at most 4,096 bytes and a response in the header’s JSON format.
+
+* `{action:"watch",event,endpoint,key}` selects the exact sorted roster of an existing active mail including this profile. Check the key, service admission, device and current paths. Keep the first event as the reference for this roster. A second selection of the same roster never extends its 90-day term. A different endpoint requires clearing earlier choices first.
+* `{action:"stop",event}` removes the selected reference for this signing device. `{action:"clear"}` removes all choices for the device. Stop the browser subscription after the last choice. Locking a profile can leave explicitly selected alerts active.
+
+Only a newly committed mail from a different profile to that exact audience can trigger an attempt. Recheck membership, devices, paths, expiry and service access before dispatch. End choices on revoked access, a lost path or expiry. Never replay alerts during a refresh, retry of an existing record or restart. A changed roster requires a fresh choice. The browser should recheck its own network and require an unlock before revealing any content.
+
+Use [VAPID](https://www.rfc-editor.org/rfc/rfc8292.html) with an independent operator key. Send an empty HTTPS POST to a supported push service with no redirects or cookies. Include no conversation ID, message, sender, link or group name. The reference sender uses a one-hour TTL, a common inbox topic, a per-device five-minute minimum interval and no automatic retries. It drops invalid endpoints on 404 or 410. In-flight alerts can still arrive. A service could withhold an alert or send a misleading one. The device displays fixed local text and opens its own inbox only.
+
 ### Moving a network to a relay
 
 An operator can start a new, empty, offline relay from a signed public transfer. Use locally selected settings `{root,tip}`. The root must equal the transfer’s profile sender. Verify and replay the whole transfer, check the exact ordered log checkpoint and enforce local capacity limits. Commit the ordered records together or leave the destination empty. Other relay cursors start at zero. The reference implementation exposes no HTTP operation for initializing history.

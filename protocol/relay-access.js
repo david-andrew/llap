@@ -6,6 +6,7 @@ import { canon, utf, encode, decode } from './events.js'
 import { literal, matches, id, instant, signature } from './fields.js'
 import { parseJson, readResponse } from './codec.js'
 import { storageDays, storedCipher } from './media.js'
+import { alertCommand, alertStatus, readAlerts } from './alerts.js'
 
 // An invitation grants access to one service. It is never a graph event.
 export const invitationPrefix = 'llap:join:1:'
@@ -157,6 +158,8 @@ export class RelayAccess {
   #pending
   #space
   #media
+  #alerts
+  #alertVersion = 0
   #lifetime = new AbortController()
   constructor(origin, me) {
     if (!accessOrigin(origin)) throw Error('Choose a secure relay address.')
@@ -174,6 +177,9 @@ export class RelayAccess {
   }
   get media() {
     if (!this.#lifetime.signal.aborted) return this.#media
+  }
+  get alerts() {
+    if (!this.#lifetime.signal.aborted) return this.#alerts
   }
   async #login(code, signal) {
     const init = { ...sameOrigin, signal }
@@ -225,9 +231,14 @@ export class RelayAccess {
       destination.username ||
       destination.password ||
       destination.hash ||
-      !['/v1/events', '/v1/updates', '/v1/invitations', '/v1/media', '/v1/media/read'].includes(
-        destination.pathname,
-      )
+      ![
+        '/v1/events',
+        '/v1/updates',
+        '/v1/invitations',
+        '/v1/media',
+        '/v1/media/read',
+        '/v1/alerts',
+      ].includes(destination.pathname)
     )
       throw unavailable()
     const signals = [this.#lifetime.signal]
@@ -238,16 +249,35 @@ export class RelayAccess {
       const current = this.#session
       const headers = new Headers(init.headers)
       headers.set('Authorization', 'Bearer ' + current.token)
+      const version = this.#alertVersion
       const result = await fetch(destination, { ...init, ...sameOrigin, headers, signal })
       if (result.ok && destination.pathname === '/v1/events' && (init.method ?? 'GET') === 'GET') {
         this.#space = readRelaySpace(result.headers.get('LLAP-Space'))
         this.#media = readRelayMedia(result.headers.get('LLAP-Media'))
+        if (version === this.#alertVersion)
+          this.#alerts = readAlerts(result.headers.get('LLAP-Alerts'))
       }
       if (result.status !== 401) return result
       void result.body?.cancel().catch(() => {})
       if (current === this.#session) this.#session = undefined
     }
     throw unavailable()
+  }
+  async editAlerts(command, signal) {
+    const update = structuredClone(command)
+    if (!alertCommand(update)) throw Error('Check your conversation and alert settings.')
+    const signals = [AbortSignal.timeout(15000)]
+    if (signal) signals.push(signal)
+    const result = await body(
+      await this.request(this.#origin + '/v1/alerts', {
+        ...post(update),
+        signal: AbortSignal.any(signals),
+      }),
+    )
+    const next = alertStatus(result)
+    if (!next || (update.action === 'watch' && update.key !== next.key)) throw unavailable()
+    this.#alertVersion++
+    return (this.#alerts = next)
   }
   async readMedia(event, signal) {
     if (!id(event)) throw Error('Choose a message with a file.')

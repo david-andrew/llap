@@ -24,6 +24,7 @@ export function relaySettings(env) {
     options.maxMediaBytes = positiveLimit(Number(env.MAX_MEDIA_BYTES), 'MAX_MEDIA_BYTES')
   if (env.MEDIA_DAYS !== undefined)
     options.mediaDays = positiveLimit(Number(env.MEDIA_DAYS), 'MEDIA_DAYS')
+  if (env.PUSH_CONTACT !== undefined) options.pushContact = env.PUSH_CONTACT
   return options
 }
 const safety = (body) =>

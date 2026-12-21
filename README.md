@@ -41,7 +41,7 @@ The optional relay’s `stats()` method returns local counters for memory, accep
 
 ### Run an invitation-only relay
 
-For a small trial, give the group **one dedicated HTTPS service** and a separate database. Use the same website on every device, with a different invitation for each person. Open the first invitation on the organizer’s original device. This service keeps public records for people on different schedules. It does not send notifications to closed browsers.
+For a small trial, give the group **one dedicated HTTPS service** and a separate database. Use the same website on every device, with a different invitation for each person. Open the first invitation on the organizer’s original device. This service keeps public records for people on different schedules. Optional file storage and chat alerts are off by default.
 
 Prepare a private directory as the service user. Stop the service before changing its database. These commands assume a new database, a reverse proxy to loopback port 3021 and a site at `https://302.social`. Substitute your relay’s origin.
 
@@ -70,6 +70,14 @@ For an invitation-only group, add `MAX_MEDIA_BYTES=67108864 MEDIA_DAYS=90` to th
 The service can see the file size, message ID and retrieval requests. Expired bytes stop being served immediately. The reference service cleans up expired rows on startup, on successful file writes and hourly. SQLite, backups and recipients can retain copies. Leave extra disk space for database overhead, transaction files and backups. `REPORT_SECONDS` includes file counts, space, rejected writes and cleanup failures when enabled.
 
 Clients can inspect `access.media` after refreshing. After sender review, call `prepareFileMail(net, me, members, data, reviewedSlots, access.origin, days)` from [mail.js](protocol/mail.js). Sign the returned `body` normally and post `{event, ...upload}` to `/v1/media` through `access.request`. To show the description, use `openMail`. To fetch on request, call `openFileMail(net, me, event, retainedKey, access, signal)`. Never send the file key separately. Readers need the service and a compatible app. A profile backup alone carries the description and key.
+
+### Offer optional chat alerts
+
+For an invitation-only service, set `PUSH_CONTACT` to your operator contact URI, for example `mailto:operator@example.org`. The relay shares that address with push providers. It generates a separate VAPID signing key when first enabled. Protect the database and backups as secrets. The database holds the signing key, private browser subscription addresses, selected conversations and last attempt times. Never log request bodies or authorization headers.
+
+Each browser chooses individual conversations. The [alert extension](docs/protocol.md#optional-chat-alerts) accepts a limited set of browser push services. Each outbound request has an empty body. Allow direct outbound HTTPS only to the providers you use. A provider can learn device activity and timing. Alerts are limited to one attempt per subscribed device every five minutes. An alert can arrive after a chat has changed. An alert is never proof of message delivery.
+
+The service accepts up to 256 devices with 16 conversations each. Monitor `pushDevices`, `pushPending`, `pushAccepted`, `pushFailures`, `pushRetired` and `pushCombined` in aggregate reports. An accepted request can still be lost. Removing `PUSH_CONTACT` suspends alerts. Subscriptions remain in this private database and may resume if re-enabled before expiry. Test with consenting devices before relying on alerts.
 
 ### Start a new relay from a browser network
 
