@@ -23,6 +23,7 @@ import { pack, unpack, merge } from '../protocol/transfer.js'
 import { prepareDelivery, openDelivery, deliveryPrefix } from '../protocol/delivery.js'
 import { changesSize, prepareChanges, openChanges, changesPrefix } from '../protocol/delivery.js'
 import { historyTips, ancestors, sharedHistory, maxTips } from '../protocol/changes.js'
+import { receipts, receiptOwner, receiptLabel } from '../protocol/receipts.js'
 import {
   audienceSlots,
   deviceDelta,
@@ -478,4 +479,186 @@ test('device words identify an active key pair independently of display name, me
   await send(net, a, revokeDevice(net, tablet.grant))
   await assert.rejects(deviceFingerprint(net, a.id, tablet.grant))
   assert.deepEqual(activeDevices(net, a.id), [slots[0]])
+})
+
+function dataChannel(overrides = {}) {
+  return {
+    label: receiptLabel,
+    ordered: true,
+    negotiated: false,
+    protocol: '',
+    bufferedAmount: 0,
+    readyState: 'open',
+    sent: [],
+    send(value) {
+      this.sent.push(value)
+    },
+    close() {
+      this.readyState = 'closed'
+      this.onclose?.()
+    },
+    ...overrides,
+  }
+}
+
+test('save confirmations need the actual sending and receiving keys and a current group', async () => {
+  const { a, b, c, d, device, net, sendText, group } = await people()
+  const from = await device(a)
+  const to = await device(b)
+  const e = await sendText(from, group, note)
+  const check = (sender, target) => receiptOwner(net, e.id, sender, target)
+  assert.equal(check(from.grant, b.id), b.id)
+  assert.equal(check(from.grant, to.grant), b.id)
+  assert.equal(check(from.grant, c.id), c.id)
+  for (const [x, y] of [
+    [a.id, b.id],
+    [from.grant, a.id],
+    [from.grant, from.grant],
+    [from.grant, d.id],
+    [to.grant, from.grant],
+  ])
+    assert.equal(check(x, y), undefined)
+  const late = await device(b)
+  assert.equal(check(from.grant, late.grant), undefined)
+  await send(net, b, revokeDevice(net, to.grant))
+  assert.equal(check(from.grant, to.grant), undefined)
+  assert.equal(check(from.grant, b.id), b.id)
+  await send(net, b, { type: 'cut', to: c.id, block: true })
+  assert.ok(net.canMessage(a.id, b.id))
+  assert.equal(check(from.grant, b.id), undefined)
+})
+
+test('a receipt discloses only an ID after consent and is bound to this exchange', async () => {
+  const { a, b, c, net, sendText, group } = await people()
+  const e = await sendText(a, group, note)
+  const other = await sendText(c, group, note)
+  const post = await send(net, b, { type: 'post', text: 'A post', topic: '', place: '' })
+  const channel = dataChannel({ readyState: 'connecting' })
+  let consent = false,
+    opens = 0,
+    active = true
+  const got = []
+  const pc = {
+    createDataChannel(label, opts) {
+      opens++
+      assert.equal(label, receiptLabel)
+      assert.deepEqual(opts, { ordered: true })
+      return channel
+    },
+  }
+  const opts = {
+    network: () => (active ? net : null),
+    share: () => consent,
+    confirmed: (id, owner) => got.push([id, owner]),
+  }
+  const sender = receipts(pc, { ...opts, local: a.id, remote: b.id })
+  const receiver = receipts(pc, { ...opts, local: b.id, remote: a.id })
+  receiver.saved([e.id])
+  assert.equal(opens, 0)
+  consent = true
+  receiver.saved([other.id, post.id])
+  assert.equal(opens, 0)
+  receiver.saved([e.id])
+  assert.equal(opens, 1)
+  assert.deepEqual(channel.sent, [])
+  consent = false
+  channel.readyState = 'open'
+  channel.onopen()
+  assert.deepEqual(channel.sent, [])
+  consent = true
+  receiver.saved([post.id, other.id, e.id, e.id])
+  assert.deepEqual(channel.sent, [e.id])
+  const source = dataChannel()
+  sender.accept(source)
+  source.onmessage({ data: e.id })
+  assert.deepEqual(got, [])
+  sender.offer(e)
+  sender.offer(other)
+  source.onmessage({ data: other.id })
+  source.onmessage({ data: e.id })
+  source.onmessage({ data: e.id })
+  assert.deepEqual(got, [[e.id, b.id]])
+  const late = await sendText(a, group, note)
+  sender.offer(late)
+  active = false
+  source.onmessage({ data: late.id })
+  receiver.saved([late.id])
+  assert.equal(got.length, 1)
+  assert.equal(channel.sent.length, 1)
+  receiver.close()
+  sender.close()
+  assert.equal(source.readyState, 'closed')
+  assert.equal(channel.readyState, 'closed')
+})
+
+test('unavailable, unexpected or busy receipt streams never require a public fallback', async () => {
+  const { a, b, net, sendText, group } = await people()
+  const e = await sendText(a, group, note)
+  const options = {
+    local: b.id,
+    remote: a.id,
+    network: () => net,
+    share: () => true,
+    confirmed: () => assert.fail(),
+  }
+  const unavailable = receipts(
+    {
+      createDataChannel() {
+        throw Error('Unsupported')
+      },
+    },
+    options,
+  )
+  assert.doesNotThrow(() => unavailable.saved([e.id]))
+  const busy = dataChannel({ bufferedAmount: 999999 })
+  const peer = receipts({ createDataChannel: () => busy }, options)
+  peer.saved([e.id])
+  assert.equal(busy.sent.length, 0)
+  for (const overrides of [
+    { label: 'different' },
+    { ordered: false },
+    { negotiated: true },
+    { maxRetransmits: 3 },
+    { protocol: 'other' },
+    { maxPacketLifeTime: 999 },
+  ]) {
+    const extra = dataChannel(overrides)
+    peer.accept(extra)
+    assert.equal(extra.readyState, 'closed')
+  }
+  const first = dataChannel(),
+    second = dataChannel()
+  peer.accept(first)
+  peer.accept(second)
+  assert.equal(second.readyState, 'closed')
+  first.onmessage({ data: 'Bad receipt' })
+  assert.equal(first.readyState, 'closed')
+  peer.close()
+})
+
+test('only the newest 64 recent offers and saves per peer are retained', async () => {
+  const { a, b, net, sendText, group } = await people()
+  const history = []
+  for (let i = 0; i < 70; i++) history.push(await sendText(a, group, note))
+  const senderChannel = dataChannel()
+  const receiverChannel = dataChannel({ readyState: 'connecting' })
+  let received = []
+  const config = { network: () => net, share: () => true, confirmed: (key) => received.push(key) }
+  const sender = receipts({}, { ...config, local: a.id, remote: b.id })
+  sender.accept(senderChannel)
+  const peer = receipts(
+    { createDataChannel: () => receiverChannel },
+    { ...config, local: b.id, remote: a.id },
+  )
+  for (const e of history) sender.offer(e)
+  peer.saved(history.slice(0, 67).map((e) => e.id))
+  peer.saved(history.slice(67).map((e) => e.id))
+  receiverChannel.readyState = 'open'
+  receiverChannel.onopen()
+  const recent = history.slice(-64).map((e) => e.id)
+  assert.deepEqual(receiverChannel.sent, recent)
+  for (const e of history) senderChannel.onmessage({ data: e.id })
+  assert.deepEqual(received, recent)
+  sender.close()
+  peer.close()
 })

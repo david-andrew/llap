@@ -171,6 +171,16 @@ After connection confirmation, each packet starts with one text frame containing
 * `events` is a JSON array of up to 25,000 signed wire records within 24 MiB. Replay against a copy, validating each record and its dependencies. Commit atomically. Duplicates are harmless. Never assume a peer's log is complete.
 * `private` carries an encrypted private device update. Only accept it between different active devices of the same profile. Applications may define other types for mutually supported features.
 
+### Optional live save confirmations
+
+The receiver may choose to tell a sender when this device saves a message. Default to off on every device. This is an ephemeral claim by the receiving device. It cannot establish that anyone decrypted, opened, read or kept the message. A missing confirmation says nothing about delivery. Do not publish these hints, forward them or use them to establish trust.
+
+1. Use only the authenticated peer connection between the signing slot and a different profile's receiving slot during an ordinary live history exchange. Exclude meetings, device approvals, calls without history exchange and same-profile sync. Never combine this with the invitation or signaling service.
+2. Wait until new `mail` events from this connection have been checked and stored durably. Consider only active, available mail signed by this exact peer slot. Require the receiving profile in the roster and its actual slot in the envelope. Check both slots are current, every member can still converse and the receiver has opted in. Repeat these checks immediately before sending.
+3. On demand the receiver opens one additional in-band WebRTC data channel labeled `llap-saved/1` with empty protocol, ordered and reliable. Each direction uses its own channel. A message on this channel consists of only the 43 ASCII characters of one canonical event ID in a text frame. Omit other fields and framing. Never send opening, reading or playback activity. Keep at most the latest 64 eligible IDs pending and skip hints if 2,752 bytes are already buffered.
+4. The original sender accepts at most one such incoming channel. Only recognize a matching ID among the last 64 addressed mail records actually offered to that slot on this connection. Consume each at most once. Check both current slots, the author's actual signing key, envelope address, membership, active record and current group paths again. Attribute a confirmation to the peer owner from the authenticated connection. Count a profile once even if multiple devices reply.
+5. Clear connection state on disconnect. Close an unexpected or malformed optional channel independently of the normal exchange. Unsupported peers can close this channel. Never send a public fallback or hold up messages waiting for a confirmation.
+
 ### One-scan meetings
 
 This optional flow bootstraps two original devices without a prior path. It has a separate signaling domain and a single data-only channel. Never attach the normal synchronization, private-device, media or messaging handlers to a meeting. Use a separate local random 32-byte hosting key. Keep it private to the device and selected service. A stable room can be correlated by that service.

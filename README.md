@@ -301,6 +301,12 @@ Use [rendezvous.js](protocol/rendezvous.js) with an explicitly selected room ser
 
 The [call controls](protocol/call.js) validate a temporary invitation for an exact roster of devices. Use them only over authenticated live channels. Media stays on the peer connections. Check current links and obtain local consent before turning on the microphone or camera. See the [call sequence](docs/protocol.md#calls).
 
+### Let someone know a live message arrived
+
+[receipts.js](protocol/receipts.js) implements [optional save confirmations](docs/protocol.md#optional-live-save-confirmations). On a normal authenticated live connection, call `receipts(pc, {local, remote, network, share, confirmed})` with the two endpoint slots. The `network()` callback returns the local graph only while that exact peer is authorized for live history exchange. Otherwise return null. The `share()` callback returns the receiver's current per-device choice, off by default.
+
+Pass incoming data channels to `accept(channel)`, newly offered verified events to `offer(event)`, and the IDs of newly saved records from that peer to `saved(ids)` **after** the durable write. Call `close()` when the connection ends. Use `confirmed(eventID, owner)` only as a private hint from an addressed device. Never promise that the person saw the message.
+
 ## Introduce two original devices
 
 The [one-scan meeting](docs/protocol.md#one-scan-meetings) extension uses short, signed invitations even when the history is too large for a QR code. Use [encounter.js](protocol/encounter.js) for the comparison, two approvals and signed history merge. [rendezvous.js](protocol/rendezvous.js) supplies a data-only room. Its address is separate from live messaging. The user must see who is asking, compare the words in person and agree to share the full public record. A signed invitation alone never establishes a link.
