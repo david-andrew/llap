@@ -2,7 +2,7 @@
 
 **An open protocol for turning in-person meetings into two-way links.**
 
-LLAP stands for Local Link Attestation Protocol. Each participant starts a network with a single public key. When two people meet, they compare their codes and each signs a statement. An app can then answer “How am I connected to this person?” without asking a global identity provider.
+LLAP stands for Local Link Attestation Protocol. Each participant starts a network with a single public key. When two people meet, they compare eight words and each signs a statement. An app can then answer “How am I connected to this person?” without asking a global identity provider.
 
 Two signatures establish that the keys made those statements. People can lie, automate an account, share devices, or own many keys. A path alone is weak evidence of personhood. Anyone can start an independent graph and choose their own starting point.
 
@@ -98,8 +98,13 @@ net.replace(next)
 
 Imports carry the public history only. Signing keys stay on the device. Send an update back for two-way synchronization. With no relay and no live connection there is no background delivery. Read [reconciliation rules](docs/protocol.md#browser-transfers-and-replica-reconciliation) before integrating.
 
+## Read words aloud
+
+Use `meetingFingerprint(a, b, net.epoch(a, b))` from [words.js](protocol/words.js) once both profiles have been exchanged. Display `displayWords(print, wordList(text))` with the [same language](words/) on both devices, or `print.hex` as a fallback. Both participants can compare the words in order. These words are public. They do not authorize actions or recover keys. See [the specification](docs/protocol.md#human-readable-comparison) and [example](docs/comparison.json).
+
 ## Licensing
 
 * **CC0-1.0** covers the protocol specifications and public test vectors in `docs/`. To the extent possible under law, David Samson has waived copyright and related or neighboring rights in those materials under the [CC0 dedication and fallback license](docs/CC0-1.0.txt).
 * **MPL-2.0** covers the original reference software, tests, examples and repository material outside those specifications and vectors. See the [Mozilla Public License 2.0](LICENSE). Keep the file-level notices when distributing covered code.
+* The ten third-party word lists in `words/` retain their [MIT license and attribution](words/LICENSE.txt).
 * Implementations written independently from the specification can choose their own software license. These licenses cover the project’s own materials. Third-party material, people’s profiles and their messages retain their respective rights.

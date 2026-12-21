@@ -5,12 +5,23 @@ Draft 1. This document specifies the experimental interoperability profile used 
 ## Link ceremony
 
 1. Create independent Ed25519 signing and X25519 message key pairs locally. Publish a signed profile. The ID is the raw 32-byte signing public key in canonical unpadded base64url. The profile binds that ID to the raw message public key, which is immutable.
-2. Show a QR encoding the ASCII string `llap:1:` followed by the full ID. Display the first 10 bytes of SHA-256 over the UTF-8 string `llap.meet.v1/` followed by that ID as 20 uppercase hex digits grouped in fours. A manual lookup must resolve exactly one profile. Ignore spaces and hyphens in input. Reject self-links.
-3. Compare those digits on both screens. Check the person is present, ask whether this is their current device, and explicitly confirm. Never auto-confirm an incoming request. The code identifies a key. It is public, reusable and does not prove proximity.
+2. Exchange profiles in either order. Display a QR encoding the ASCII string `llap:1:` followed by the full ID if a shared directory is available. Alternatively exchange complete signed records as described below. A typed personal code must identify exactly one known profile. Reject self-links.
+3. Once both screens know both keys, compare the same eight numbered words in order, or the shared hexadecimal fallback. Stop on any difference. Check the person is present, ask whether this is their current device, and explicitly confirm. Never auto-confirm an incoming request. These public comparisons cannot establish proximity or recover an account.
 4. Each party publishes a meet naming the other. Either may go first. The epoch is the sorted list of the latest cut event ID in each direction, omitting absent directions. A half-link grants no rights. When matching statements in both directions are less than 600,000 ms apart, consume them, add the edge and mark the later time as last confirmed. A new pair refreshes it. A partial refresh leaves the existing edge alone.
 5. Either party can publish a cut. Remove the edge, discard pending confirmations and advance the epoch. A block also prevents new meets until the blocking party sends a non-blocking cut. Unblocking never restores an old link. Reports and blocks are public. Unlinking may leave alternate paths.
 
 Relays reject new meets older than ten minutes. Events over two minutes in the future fail validation. Historical replay compares signed times. A signer can lie about time. A remote ceremony, shared code, coerced signature, dishonest introducer or copied key can defeat the social check. Check both devices again after loss or a suspicious change.
+
+### Human-readable comparison
+
+These displays use different inputs. Label them distinctly. Neither changes the signed event.
+
+* A **personal code** for looking up one profile uses SHA-256 of UTF-8 `llap.meet.v1/` followed by its ID. Each person has their own code. When reading a hexadecimal personal code, ignore spaces and hyphens.
+* A **shared comparison** for consenting to a link uses SHA-256 of UTF-8 `llap.compare.v1`, one LF, then the canonical JSON object `{"epoch":[],"keys":[A,B]}` with both full IDs in ascending ASCII order and the current sorted epoch from step 4. If the epoch changes, discard the comparison and start again. Both screens show the same result. The words are stable until an ID or the epoch changes, including when someone confirms first.
+
+Read the first 88 bits of the digest, most significant bit first, as eight consecutive unsigned 11-bit indexes. Use the two participants’ chosen language from the [ordered BIP-0039 word lists](../words/) at [revision 0920e60](https://github.com/bitcoin/bips/tree/0920e60638546bbb982dd5f2b7ad21a9f4617ea6/bip-0039). Each file has 2,048 lines, numbered from zero. Display the words numbered **1** through **8**. Keep duplicates. Changing languages keeps the indexes and clears comparison marks. For manual word input, use Unicode NFKD, lowercase, collapse whitespace and match all eight in order. Never translate words individually. The lists are used only as dictionaries. There is no mnemonic seed or checksum.
+
+For the fallback, show the first 10 digest bytes as 20 uppercase hexadecimal digits grouped in fours. Compare the same display on both screens. This is a truncated public identifier and alone gives no authority. See the [interoperability example](comparison.json).
 
 ## Wire format
 
