@@ -150,3 +150,91 @@ test('pair matching agrees with a one-pass reference over repeated and simultane
   walk([], null, null, null, false)
   assert.equal(states, 18662)
 })
+
+function emptyPair() {
+  const net = new Network()
+  for (const id of ['A', 'B']) {
+    net.people.set(id, { id })
+    net.edges.set(id, new Set())
+  }
+  return net
+}
+
+test('delayed runs agree after every arrival, including already copied networks', () => {
+  let seed = 302
+  const random = (n) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return Math.floor((seed / 2 ** 32) * n)
+  }
+  const check = (net, sorted) => {
+    const run = net.confirmations.get('A/B')
+    assert.equal(run.length, sorted.length)
+    assert.deepEqual([...run], sorted)
+    for (const [self, other] of [
+      ['A', 'B'],
+      ['B', 'A'],
+    ]) {
+      const expected = confirmations(sorted, self)
+      const state = confirmations(run, self)
+      assert.deepEqual(state, expected)
+      assert.equal(net.meets.get(self + '/' + other) ?? null, expected.mine)
+      assert.equal(net.checked.get(self + '/' + other), expected.match?.time)
+      assert.equal(net.edges.get(self).has(other), !!expected.match)
+      assert.equal(net.renewed.has(self + '/' + other), expected.renewed)
+      // Readers get their own result, even when a snapshot shares the tree.
+      if (state.match) state.match.mine = 'changed'
+      assert.deepEqual(confirmations(run, self), expected)
+    }
+  }
+  for (let sample = 0; sample < 36; sample++) {
+    const net = emptyPair()
+    const sorted = []
+    let snapshot
+    const count = 96
+    const ids = Array.from({ length: count }, (_, i) => String(i).padStart(3, '0'))
+    for (let i = 0; i < count; i++) {
+      const author = random(5) <= sample % 4 ? 'A' : 'B'
+      const to = author === 'A' ? 'B' : 'A'
+      const id = ids.splice(random(ids.length), 1)[0]
+      const time = now + random(24) * windowMs + random(3) - 1
+      const event = { id, time, author, body: { to } }
+      sorted.push(event)
+      sorted.sort((a, b) => a.time - b.time || (a.id < b.id ? -1 : 1))
+      net.confirm(event, to)
+      check(net, sorted)
+      if (i === 37) snapshot = [net.copy(), sorted.slice()]
+    }
+    check(...snapshot)
+  }
+})
+
+test('ordered, reversed and single-author batches do bounded work on long check-in histories', () => {
+  const n = 4096
+  let reads = 0
+  const events = Array.from({ length: n }, (_, i) => ({
+    id: String(i),
+    get author() {
+      reads++
+      return i % 2 ? 'B' : 'A'
+    },
+    get time() {
+      reads++
+      return now + i
+    },
+    body: { to: i % 2 ? 'A' : 'B' },
+  }))
+  for (const order of [
+    events,
+    events.toReversed(),
+    [...events.filter((_, i) => !(i % 2)), ...events.filter((_, i) => i % 2)],
+  ]) {
+    const net = emptyPair()
+    reads = 0
+    for (const event of order) net.confirm(event, event.body.to)
+    assert.ok(reads < 20 * n * Math.log2(n), String(reads))
+    reads = 0
+    for (let i = 0; i < 100; i++)
+      assert.equal(linkStatus(net, 'A', 'B', now + n).match.time, now + n - 1)
+    assert.ok(reads <= 1000, String(reads))
+  }
+})

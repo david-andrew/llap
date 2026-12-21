@@ -4,7 +4,7 @@
 
 import { canon, hash, encode, codeFor, sign, verify } from './events.js'
 import { paths, gateways, invalidate } from './routes.js'
-import { windowMs, confirmations, inWindow } from './links.js'
+import { windowMs, addConfirmation, confirmations, inWindow } from './links.js'
 import { validateMail } from './mail.js'
 import {
   currentDevice,
@@ -317,9 +317,7 @@ export class Network {
   confirm(e, t) {
     const a = e.author,
       key = [a, t].sort().join('/')
-    const history = [...(this.confirmations.get(key) ?? []), e].sort(
-      (x, y) => x.time - y.time || (x.id < y.id ? -1 : 1),
-    )
+    const history = addConfirmation(this.confirmations.get(key), e)
     this.confirmations.set(key, history)
     const { mine, theirs, match, renewed } = confirmations(history, a)
     for (const [p, q, half] of [

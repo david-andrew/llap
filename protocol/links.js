@@ -9,6 +9,7 @@ const pairKey = (a, b) => [a, b].sort().join('/')
 // Input is the verified history for one pair in one cut epoch, ordered by
 // signed time and then by ASCII event ID. Consume each half at most once.
 export function confirmations(history, viewer) {
+  if (history instanceof CheckIns) return history.view(viewer)
   let mine = null,
     theirs = null,
     match = null,
@@ -23,6 +24,112 @@ export function confirmations(history, viewer) {
     }
   }
   return { mine, theirs, match, renewed }
+}
+
+// Store sorted runs in a persistent AVL tree. A new signature can arrive
+// anywhere in the run. Copy just the path to its leaf so a staged network
+// and the live network can safely share every unaffected subtree.
+const empty = Object.freeze({ mine: null, theirs: null, match: null, renewed: false })
+
+// The first event replaces the pending half from its own side. Only that
+// event can pair with an incoming opposite half. If they pair, both clear
+// and the rest starts empty. If the half is already too old, it survives
+// only until an event from its side replaces it. Two summaries per run
+// (all events and all except the first) therefore suffice for every join.
+function combine(before, run) {
+  const first = run.first
+  const mine = first.author === run.owner
+  const opposite = mine ? before.theirs : before.mine
+  const pair = opposite && first.time - opposite.time < windowMs
+  const after = pair ? run.tail : run.all
+  const carry = !pair && run.uniform
+  const match =
+    after.match ??
+    (pair
+      ? Object.freeze({
+          mine: (mine ? first : opposite).id,
+          theirs: (mine ? opposite : first).id,
+          time: first.time,
+        })
+      : before.match)
+  const matched = Number(!!before.match) + Number(!!pair) + Number(!!after.match)
+  return Object.freeze({
+    mine: carry && !mine ? opposite : after.mine,
+    theirs: carry && mine ? opposite : after.theirs,
+    match,
+    renewed: before.renewed || after.renewed || matched > 1,
+  })
+}
+
+class CheckIns {
+  constructor(owner, event, left, right) {
+    this.owner = owner
+    if (event) {
+      this.first = this.last = event
+      this.length = this.height = 1
+      this.uniform = true
+      this.all = Object.freeze({ ...empty, [event.author === owner ? 'mine' : 'theirs']: event })
+      this.tail = empty
+    } else {
+      this.left = left
+      this.right = right
+      this.first = left.first
+      this.last = right.last
+      this.length = left.length + right.length
+      this.height = 1 + Math.max(left.height, right.height)
+      this.uniform = left.uniform && right.uniform && left.first.author === right.first.author
+      this.all = combine(left.all, right)
+      this.tail = combine(left.tail, right)
+    }
+    Object.freeze(this)
+  }
+  *[Symbol.iterator]() {
+    if (!this.left) yield this.first
+    else {
+      yield* this.left
+      yield* this.right
+    }
+  }
+  view(viewer) {
+    const { mine, theirs, match, renewed } = this.all
+    if (viewer === this.owner) return { mine, theirs, match: match && { ...match }, renewed }
+    return {
+      mine: theirs,
+      theirs: mine,
+      match: match && { time: match.time, mine: match.theirs, theirs: match.mine },
+      renewed,
+    }
+  }
+}
+
+const join = (left, right) => new CheckIns(left.owner, null, left, right)
+function balance(left, right) {
+  if (left.height > right.height + 1) {
+    const { left: a, right: b } = left
+    if (a.height >= b.height) return join(a, join(b, right))
+    return join(join(a, b.left), join(b.right, right))
+  }
+  if (right.height > left.height + 1) {
+    const { left: a, right: b } = right
+    if (a.height <= b.height) return join(join(left, a), b)
+    return join(join(left, a.left), join(a.right, b))
+  }
+  return join(left, right)
+}
+
+const compare = (x, y) => x.time - y.time || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)
+export function addConfirmation(history, event) {
+  if (!history) return new CheckIns(event.author, event)
+  const { left, right } = history
+  if (!left) {
+    const order = compare(event, history.first)
+    if (!order) return history
+    const leaf = new CheckIns(history.owner, event)
+    return order < 0 ? join(leaf, history) : join(history, leaf)
+  }
+  return compare(event, left.last) <= 0
+    ? balance(addConfirmation(left, event), right)
+    : balance(left, addConfirmation(right, event))
 }
 
 export const inWindow = (event, now) => !!event && Math.abs(now - event.time) < windowMs

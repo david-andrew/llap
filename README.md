@@ -90,6 +90,8 @@ const { direct, match, mine, theirs, expires } = linkStatus(net, myPublicKey, ot
 
 Never sign automatically. If the person chooses to withdraw a first confirmation, call `withdrawConfirmation(net, myLocalIdentity, otherPublicKey, mine)` on the updated network immediately before signing. This returns a public cut body or throws if circumstances changed. See [unfinished meetings](docs/protocol.md#unfinished-meetings-and-check-ins).
 
+Within one pair and cut epoch, the JavaScript reader keeps an immutable, ordered index of check-ins. Inserting a late confirmation takes logarithmic work in the number of confirmations for the pair. Looking up their current match takes constant work. The index is local and rebuilt from signed records. Other readers can use the simple chronological pass in `confirmations` on an ordered array.
+
 ## Check the paths behind a concern
 
 `net.concerns(viewer, subject)` gives a distance-weighted view with a cap per first link. Two first links can still meet at one intermediary. Use [review.js](protocol/review.js) to find actual separate routes for a single reason. This [vertex-disjoint paths](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.connectivity.disjoint_paths.node_disjoint_paths.html) calculation uses no external library.
