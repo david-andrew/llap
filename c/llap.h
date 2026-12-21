@@ -14,6 +14,7 @@ extern "C" {
 
 #define LLAP_ID_LENGTH 43
 #define LLAP_PROOF_LIMIT 576
+#define LLAP_RECORD_LIMIT (500 * 1024)
 
 /* Keep one live challenge in the initiating session. All times are Unix
  * milliseconds from the verifier's clock. Never accept them from a client. */
@@ -34,6 +35,31 @@ int llap_verify(llap_challenge *check, const char *proof, size_t length, uint64_
 
 /* Free only after all users have finished. Also use on cancellation. */
 void llap_free(llap_challenge *check);
+
+/* Fields from a strictly decoded record. Provide the canonical UTF-8 body
+ * generated from the same validated object used by your application. All
+ * strings except body are NUL-terminated. Supply NULL for absent IDs. */
+typedef struct {
+    unsigned int v;
+    const char *author;
+    const char *device;
+    const char *grant;
+    const char *prev;
+    uint64_t time;
+    const char *body;
+    size_t body_length;
+    const char *sig;
+} llap_record;
+
+/* Check the signature and compute the signed record ID. The caller checks
+ * body syntax, canonicalization, history, authorization and current policy.
+ * A successful v2 signature says nothing about the validity of the grant.
+ * Use a separate output buffer. Success is 1. */
+int llap_verify_record_signature(const llap_record *record, char id[LLAP_ID_LENGTH + 1]);
+
+/* Advance the log checkpoint by one accepted insertion. Use NULL for the
+ * empty prefix and a separate output buffer. Success is 1. */
+int llap_checkpoint(const char *prior, const char *event, char next[LLAP_ID_LENGTH + 1]);
 
 /* Public comparisons. Supply NUL-terminated IDs from verified records.
  * Only use the output on success (1). Positions index a 2048-word list. */

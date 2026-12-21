@@ -1,6 +1,6 @@
 # 🖖 LLAP for C services
 
-The [C11 interface](llap.h) implements two small pieces of LLAP independently. It can issue and verify a single account-control request. It can also calculate the public comparisons for a profile, a meeting and a receiving device. It uses OpenSSL 3 or later and has no JavaScript runtime dependency. It is separate from [Dewy](../dewy/).
+The [C11 interface](llap.h) can issue and verify a single account-control request, check record signatures, compute event IDs and log checkpoints, and calculate the public comparisons for a profile, a meeting and a receiving device. It uses OpenSSL 3 or later and has no JavaScript runtime dependency. It is separate from [Dewy](../dewy/).
 
 **Scope.** A signature answers “did this key sign my one-time request?” A comparison answers “are we looking at the same public data?” Neither establishes a person's identity. This library does not read a relay, check a chain, validate a device grant, determine whether two profiles are linked or authorize an action. Keep those decisions in the relying application. This is a pilot with no independent security review.
 
@@ -26,6 +26,18 @@ The verifier accepts only the canonical byte order `id`, `request`, `sig` with n
 
 The implementation checks [OpenSSL random generation](https://docs.openssl.org/3.5/man3/RAND_bytes/), [base64 encoding and decoding](https://docs.openssl.org/3.5/man3/EVP_EncodeInit/) and [one-shot Ed25519 verification](https://docs.openssl.org/3.5/man3/EVP_DigestVerifyInit/). The algorithm takes the whole domain-separated message and a null digest. No signing key is required on the server.
 
+## Check a record
+
+This interface works at the boundary between a strict decoder and an application's history reader. It accepts fields from a decoded record. It does **no JSON parsing**.
+
+1. Apply the [wire format](../docs/protocol.md#wire-format) to the complete input first. Reject invalid UTF-8, duplicate keys, unexpected fields, wrong types, invalid lengths, invalid bodies and out-of-range numbers before converting any field. Keep the input within `LLAP_RECORD_LIMIT` bytes. A C string must not conceal bytes after an embedded NUL.
+2. Populate `llap_record` from that object. Use `NULL` for a null predecessor and for absent device and grant fields on v1. Serialize the checked body object into canonical UTF-8, provide those bytes in `body` and their exact length in `body_length`. Never paste a raw JSON fragment from a peer into this field. Keep the input unchanged throughout the call.
+3. Supply a separate `char id[LLAP_ID_LENGTH + 1]` and call `llap_verify_record_signature(&record, id)`. It constructs the canonical outer fields and checks the correct signature prefix and signing key for v1 or v2. On success it returns 1 and writes the ID of the full signed record. Discard input on any other return value.
+4. Check the predecessor, current device authority, allowed action, references, time and local rules on the **same validated representation**. A device signature alone cannot authorize an action on the owner's behalf.
+5. To mirror a relay, call `llap_checkpoint(prior, id, next)` once per accepted log position. Use `NULL` for the first prior, then the last checkpoint and a distinct `char next[LLAP_ID_LENGTH + 1]` each time. Check for success and compare the page checkpoints before replacing local state. A replayed duplicate never adds another position to your own deduplicated log. Each upstream retains its own order.
+
+The [signed replay examples](../docs/replay.json) include both versions, early and delayed revocations, conflicting histories and the expected final checkpoints. Their synthetic records must stay out of real logs.
+
 ## Compare in person
 
 Use `llap_profile` with a full public profile key. For `llap_meeting`, supply two distinct profile keys and the active pair’s zero, one or two cut IDs in either order. For `llap_device`, supply the full verified binding. Recheck it after display if a device or grant changes. All inputs are NUL-terminated canonical ASCII strings.
@@ -34,4 +46,4 @@ On success, `positions[0..7]` holds zero-based indices into a reviewed [word lis
 
 ## Interoperability
 
-The optional [test harness](interop.mjs) requires Node 24.12 or later to act as an independent signer. Run `node c/interop.mjs`. It builds two temporary executables, checks the shared examples, tests approvals across the implementations and removes the executables. Set `CC=clang SANITIZE=1` to use Clang’s address and undefined behavior checks.
+The optional [test harness](interop.mjs) requires Node 24.12 or later to act as an independent signer. Run `node c/interop.mjs`. It builds two temporary executables, checks comparisons, signatures, IDs, checkpoints and approvals across implementations and removes the executables. Set `CC=clang SANITIZE=1` to use Clang’s address and undefined behavior checks.

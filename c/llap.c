@@ -185,6 +185,87 @@ static bool valid_id(const char *id) {
     return id && strlen(id) == LLAP_ID_LENGTH && decode(id, 32, bytes);
 }
 
+static int digest_id(const char *data, size_t length, char out[LLAP_ID_LENGTH + 1]) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int size;
+    char text[BASE64_LIMIT + 1];
+    if (EVP_Digest(data, length, digest, &size, EVP_sha256(), NULL) != 1 || size != 32 ||
+        encode(digest, 32, text) != LLAP_ID_LENGTH)
+        return 0;
+    memcpy(out, text, LLAP_ID_LENGTH + 1);
+    return 1;
+}
+
+int llap_checkpoint(const char *prior, const char *event, char next[LLAP_ID_LENGTH + 1]) {
+    if (!next)
+        return 0;
+    next[0] = '\0';
+    if ((prior && !valid_id(prior)) || !valid_id(event))
+        return 0;
+    char message[sizeof "llap.log.v1\n\n" + 2 * LLAP_ID_LENGTH];
+    int n = snprintf(message, sizeof message, "llap.log.v1\n%s\n%s", prior ? prior : "", event);
+    return n > 0 && (size_t)n < sizeof message && digest_id(message, (size_t)n, next);
+}
+
+/* Only the body is variable-length JSON. It must come from the caller's
+ * validated representation. Build both envelopes from the same fields. */
+static int envelope(char *out, size_t room, const llap_record *r, bool with_signature) {
+    char device[sizeof ",\"device\":\"\",\"grant\":\"\"" + 2 * LLAP_ID_LENGTH] = "";
+    char prev[LLAP_ID_LENGTH + 3] = "null";
+    char signature[sizeof ",\"sig\":\"\"" + SIG_LENGTH] = "";
+    if (r->device && snprintf(device, sizeof device, ",\"device\":\"%s\",\"grant\":\"%s\"",
+                              r->device, r->grant) != (int)sizeof device - 1)
+        return -1;
+    if (r->prev && snprintf(prev, sizeof prev, "\"%s\"", r->prev) != (int)sizeof prev - 1)
+        return -1;
+    if (with_signature &&
+        snprintf(signature, sizeof signature, ",\"sig\":\"%s\"", r->sig) != (int)sizeof signature - 1)
+        return -1;
+    return snprintf(out, room,
+                    "{\"author\":\"%s\",\"body\":%.*s%s,\"prev\":%s%s,\"time\":%" PRIu64 ",\"v\":%u}",
+                    r->author, (int)r->body_length, r->body, device, prev, signature, r->time, r->v);
+}
+
+int llap_verify_record_signature(const llap_record *r, char id[LLAP_ID_LENGTH + 1]) {
+    if (!id)
+        return 0;
+    id[0] = '\0';
+    if (!r || !valid_id(r->author) || (r->prev && !valid_id(r->prev)) ||
+        r->time > UINT64_C(9007199254740991) || !r->sig || strlen(r->sig) != SIG_LENGTH ||
+        !r->body || r->body_length < 2 || r->body_length > LLAP_RECORD_LIMIT ||
+        r->body[0] != '{' || r->body[r->body_length - 1] != '}')
+        return 0;
+    if (r->v == 1) {
+        if (r->device || r->grant)
+            return 0;
+    } else if (r->v != 2 || !r->prev || !valid_id(r->device) || !valid_id(r->grant))
+        return 0;
+    for (size_t i = 0; i < r->body_length; i++)
+        if ((unsigned char)r->body[i] < 32)
+            return 0;
+    unsigned char key[32], signature[64];
+    if (!decode(r->device ? r->device : r->author, 32, key) || !decode(r->sig, 64, signature))
+        return 0;
+
+    const char *prefix = r->v == 1 ? "llap.event.v1\n" : "llap.event.v2\n";
+    const size_t lead = strlen(prefix);
+    const size_t room = r->body_length + 512;
+    char *bytes = malloc(lead + room);
+    if (!bytes)
+        return 0;
+    int ok = 0;
+    memcpy(bytes, prefix, lead);
+    int n = envelope(bytes + lead, room, r, false);
+    if (n > 0 && (size_t)n < room && n <= LLAP_RECORD_LIMIT &&
+        authentic(key, signature, (unsigned char *)bytes, lead + (size_t)n)) {
+        n = envelope(bytes, room, r, true);
+        if (n > 0 && (size_t)n < room && n <= LLAP_RECORD_LIMIT)
+            ok = digest_id(bytes, (size_t)n, id);
+    }
+    free(bytes);
+    return ok;
+}
+
 static int compare(const char *text, llap_comparison *out) {
     unsigned char hash[EVP_MAX_MD_SIZE];
     unsigned int size;

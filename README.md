@@ -12,7 +12,7 @@ Two signatures establish that the keys made those statements. People can lie, au
 
 The [JavaScript modules](protocol/) handle signing, verification, replay and transport. A separate [pure Dewy reader](dewy/) reproduces comparison words, link status, paths, circles, group eligibility, required intermediaries and report weights from checked inputs. It can also [check separate paths and link age](dewy/#check-separate-routes) for a local decision. The optional interoperability test compares the two implementations. The [wire specification](docs/protocol.md) is language independent and includes [meeting examples](docs/protocol.md#meeting-examples) for other implementations.
 
-The [C11 implementation](c/) provides independent one-time proof verification and comparison words using OpenSSL. A C service can verify control of a profile key without running JavaScript. It still needs a current trusted view of the network to evaluate a connection.
+The [C11 implementation](c/) provides independent one-time proof verification, comparison words, record signature checks and log checkpoints using OpenSSL. A C service can verify control of a profile key without running JavaScript. It still needs a current trusted view of the network to evaluate a connection.
 
 ### Check a new reader
 

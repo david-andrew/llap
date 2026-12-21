@@ -33,6 +33,35 @@ static int proof(const char *origin, uint64_t start, uint64_t when) {
     return 0;
 }
 
+static const char *optional(const char *s) { return *s ? s : NULL; }
+
+static int record(char **argv) {
+    char *body = malloc(LLAP_RECORD_LIMIT + 1);
+    assert(body);
+    size_t length = fread(body, 1, LLAP_RECORD_LIMIT + 1, stdin);
+    assert(!ferror(stdin));
+    llap_record r = {
+        .v = (unsigned int)strtoul(argv[2], NULL, 10),
+        .author = argv[3],
+        .device = optional(argv[4]),
+        .grant = optional(argv[5]),
+        .prev = optional(argv[6]),
+        .time = strtoull(argv[7], NULL, 10),
+        .body = body,
+        .body_length = length,
+        .sig = argv[8],
+    };
+    char id[LLAP_ID_LENGTH + 1];
+    int ok = llap_verify_record_signature(&r, id);
+    free(body);
+    if (!ok) {
+        assert(id[0] == '\0');
+        return 1;
+    }
+    puts(id);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     assert(!llap_begin(NULL, 0));
     assert(!llap_begin("https://example.org", UINT64_MAX));
@@ -40,6 +69,21 @@ int main(int argc, char **argv) {
     llap_free(NULL);
     if (argc < 3)
         return 1;
+    if (!strcmp(argv[1], "record") && argc == 9)
+        return record(argv);
+    if (!strcmp(argv[1], "log")) {
+        char previous[LLAP_ID_LENGTH + 1] = "";
+        for (int i = 2; i < argc; i++) {
+            char next[LLAP_ID_LENGTH + 1];
+            if (!llap_checkpoint(optional(previous), argv[i], next)) {
+                assert(next[0] == '\0');
+                return 1;
+            }
+            memcpy(previous, next, sizeof previous);
+        }
+        puts(previous);
+        return 0;
+    }
     if (!strcmp(argv[1], "proof") && argc == 5)
         return proof(argv[2], strtoull(argv[3], NULL, 10), strtoull(argv[4], NULL, 10));
 

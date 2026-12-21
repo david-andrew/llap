@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { identity, canon, hash, encode } from '../protocol/events.js'
+import { identity, canon, hash, encode, sign, verify } from '../protocol/events.js'
 import { readRequest, answerRequest } from '../protocol/membership.js'
 import { profileFingerprint, meetingFingerprint, fingerprint } from '../protocol/words.js'
 
@@ -19,7 +19,8 @@ const dir = await mkdtemp(join(tmpdir(), 'llap-c-'))
 const binary = join(dir, 'spec')
 const demo = join(dir, 'check')
 const garden = 'https://garden.example'
-const run = (args) => spawnSync(binary, args, { encoding: 'utf8', input: '', timeout: 5000 })
+const run = (args, input = '') =>
+  spawnSync(binary, args, { encoding: 'utf8', input, timeout: 5000 })
 function build(file, output) {
   const flags = [
     '-std=c11',
@@ -81,6 +82,83 @@ async function words() {
   ]) {
     assert.equal(run(args).status, 1)
   }
+}
+
+async function records() {
+  const examples = JSON.parse(await readFile(join(root, 'docs/replay.json'), 'utf8'))
+  const early = JSON.parse(await readFile(join(root, 'docs/vectors.json'), 'utf8'))
+  const record = (wire, body = canon(wire.body)) =>
+    run(
+      [
+        'record',
+        String(wire.v),
+        wire.author,
+        wire.device ?? '',
+        wire.grant ?? '',
+        wire.prev ?? '',
+        String(wire.time),
+        wire.sig,
+      ],
+      body,
+    )
+  const ids = new Map()
+  let count = 0
+  const check = async (wire, id) => {
+    assert.equal((await verify(wire)).id, id)
+    const result = record(wire)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), id)
+    count++
+    return result.stdout.trim()
+  }
+  for (const [i, wire] of early.events.entries()) await check(wire, early.ids[i])
+  for (const [name, { wire, id }] of Object.entries(examples.records))
+    ids.set(name, await check(wire, id))
+  for (const { replay, expect } of examples.cases) {
+    const tip = run(['log', ...Array.from(new Set(replay), (key) => ids.get(key))])
+    assert.equal(tip.status, 0, tip.stderr)
+    assert.equal(tip.stdout.trim(), expect.tip)
+  }
+  const secondary = examples.records.note.wire
+  const primary = examples.records.A.wire
+  const key = await identity()
+  const wire = await sign(
+    key,
+    ids.get('A'),
+    {
+      type: 'post',
+      text: 'Quote " and a newline\nwith a picture',
+      topic: '',
+      place: '',
+      image: 'data:image/jpeg;base64,' + 'A'.repeat(400000),
+    },
+    Number.MAX_SAFE_INTEGER,
+  )
+  await check(wire, (await verify(wire)).id)
+  for (const result of [
+    record({ ...secondary, v: 1 }),
+    record({ ...secondary, grant: null }),
+    record({ ...secondary, prev: null }),
+    record({ ...secondary, prev: ids.get('B') }),
+    record({ ...secondary, device: primary.author }),
+    record({ ...secondary, author: secondary.device }),
+    record({ ...secondary, v: 3 }),
+    record({ ...primary, time: String(2 ** 53) }),
+    record({ ...primary, time: primary.time + 1 }),
+    record({ ...primary, sig: primary.sig.slice(1) }),
+    record({ ...primary, sig: secondary.sig }),
+    record(primary, ''),
+    record(primary, '{}'),
+    record(primary, canon(primary.body) + '\0'),
+    record(primary, '{' + ' '.repeat(512000) + '}'),
+    run(['log', ids.get('B'), '']),
+    run(['log', ids.get('A') + '=']),
+  ]) {
+    assert.equal(result.status, 1, result.stderr)
+    assert.equal(result.stdout, '')
+    assert.equal(result.stderr, '')
+  }
+  return count + ' signed records, ' + examples.cases.length + ' log checkpoints'
 }
 
 async function checks() {
@@ -188,11 +266,14 @@ try {
   build('c/check.c', demo)
   build('c/spec.c', binary)
   await words()
+  const history = await records()
   const cases = await checks()
   console.log(
     'C and JavaScript agree on ' +
       comparisons +
-      ' comparisons and ' +
+      ' comparisons, ' +
+      history +
+      ' and ' +
       cases +
       ' one-use proof cases.',
   )
