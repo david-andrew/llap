@@ -4,6 +4,7 @@
 
 import { canon, hash, encode, codeFor, sign, verify } from './events.js'
 import { paths, gateways, invalidate } from './routes.js'
+import { windowMs, confirmations, inWindow } from './links.js'
 import { validateMail } from './mail.js'
 import {
   currentDevice,
@@ -21,7 +22,7 @@ export class HistoryConflict extends Error {}
 // A valid statement may have lost its context before two replicas met.
 class Superseded extends Error {}
 
-export const windowMs = 10 * 60_000
+export { windowMs }
 const pair = (a, b) => a + '/' + b
 export class Network {
   // One digest per verified log prefix. Local order is meaningful only for this replica.
@@ -99,7 +100,7 @@ export class Network {
   }
   pending(a, b) {
     const meet = this.meets.get(pair(a, b))
-    return !this.blocked(a, b) && meet && Math.abs(Date.now() - meet.time) < windowMs
+    return !this.blocked(a, b) && inWindow(meet, Date.now())
   }
   // Paths exclude people blocked by or blocking the viewer. An optional omission
   // lets a client ask whether it would still know a reporter without the subject.
@@ -238,7 +239,7 @@ export class Network {
   }
   validate(e, fresh, historical = false) {
     const { author: a, body: b, time } = e
-    if (time > Date.now() + 120000 || (fresh && b.type === 'meet' && time < Date.now() - windowMs))
+    if (time > Date.now() + 120000 || (fresh && b.type === 'meet' && time <= Date.now() - windowMs))
       throw Error('Check your clock and try again.')
     if (e.v === 1 && (this.forks.has(a) || (this.heads.get(a) ?? null) !== e.prev))
       throw new HistoryConflict('This profile changed. Refresh and try again.')
@@ -321,31 +322,23 @@ export class Network {
       (x, y) => x.time - y.time || (x.id < y.id ? -1 : 1),
     )
     this.confirmations.set(key, history)
-    for (const [p, q] of [
-      [a, t],
-      [t, a],
+    const { mine, theirs, match, renewed } = confirmations(history, a)
+    for (const [p, q, half] of [
+      [a, t, mine],
+      [t, a, theirs],
     ]) {
-      this.meets.delete(pair(p, q))
-      this.edges.get(p).delete(q)
-      this.renewed.delete(pair(p, q))
-      this.checked.delete(pair(p, q))
-    }
-    for (const event of history) {
-      const p = event.author,
-        q = p === a ? t : a
-      const other = this.meets.get(pair(q, p))
-      this.meets.set(pair(p, q), event)
-      if (other && event.time - other.time < windowMs) {
-        for (const [u, v] of [
-          [a, t],
-          [t, a],
-        ]) {
-          if (this.edges.get(u).has(v)) this.renewed.add(pair(u, v))
-          this.edges.get(u).add(v)
-          this.checked.set(pair(u, v), event.time)
-          this.meets.delete(pair(u, v))
-        }
+      const key = pair(p, q)
+      if (half) this.meets.set(key, half)
+      else this.meets.delete(key)
+      if (match) {
+        this.edges.get(p).add(q)
+        this.checked.set(key, match.time)
+      } else {
+        this.edges.get(p).delete(q)
+        this.checked.delete(key)
       }
+      if (renewed) this.renewed.add(key)
+      else this.renewed.delete(key)
     }
   }
   advance(e) {

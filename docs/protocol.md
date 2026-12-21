@@ -10,7 +10,15 @@ Draft 1. This document specifies the experimental interoperability profile used 
 4. Each party publishes a meet naming the other. Either may go first. The epoch is the sorted list of the latest cut event ID in each direction, omitting absent directions. A half-link grants no rights. When matching statements in both directions are less than 600,000 ms apart, consume them, add the edge and mark the later time as last confirmed. A new pair refreshes it. A partial refresh leaves the existing edge alone.
 5. Either party can publish a cut. Remove the edge, discard pending confirmations and advance the epoch. A block also prevents new meets until the blocking party sends a non-blocking cut. Unblocking never restores an old link. Reports and blocks are public. Unlinking may leave alternate paths.
 
-Relays reject new meets older than ten minutes. Events over two minutes in the future fail validation. Historical replay compares signed times. A signer can lie about time. A remote ceremony, shared code, coerced signature, dishonest introducer or copied key can defeat the social check. Check both devices again after loss or a suspicious change.
+Relays reject new meets ten minutes old or older. Events over two minutes in the future fail validation. Historical replay compares signed times. A signer can lie about time. A remote ceremony, shared code, coerced signature, dishonest introducer or copied key can defeat the social check. Check both devices again after loss or a suspicious change.
+
+### Unfinished meetings and check-ins
+
+For each unordered pair, process only active meets in the current epoch. Sort by increasing signed time, breaking ties by ascending ASCII event ID. Keep one unpaired record for each direction. Each input replaces the previous unpaired record from that side. If both are present and their signed times differ by less than 600,000 ms, save both IDs and the later time as the latest completed comparison, then clear both unpaired records. Record whether a second pair ever completed in this epoch. Recompute when a late record arrives or a device loses signing authority for an earlier record.
+
+Show an unfinished confirmation only while its signed time is within the ten-minute window of the local clock. Indicate who has signed, who still has to act and when the window closes. If a link already exists, label this as a check-in. Use both event IDs to distinguish two completed comparisons with the same timestamp. Expiry removes the prompt. A delayed update with two signatures made in time can still complete the meeting.
+
+To withdraw an outgoing first confirmation, the original device signs an ordinary non-blocking cut. Immediately before signing, check that the exact same half is still outstanding, the other side is empty, the pair is available and no direct link exists. Otherwise stop and review the new state. Never apply this shortcut to a check-in. A cut would sever the existing link. Share the signed update for other copies to observe the reset. Records in the old epoch stay public and cannot reconnect the pair.
 
 ### Human-readable comparison
 

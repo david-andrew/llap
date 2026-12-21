@@ -52,6 +52,19 @@ cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 
 The read-only `paths(root)` view supports `size`, `get`, `has`, `keys`, `values`, `entries`, iteration, and `distance(id)` in hops. It is a snapshot. Ask for a fresh view after receiving updates. The implementation keeps a breadth-first predecessor index and materializes a path only when you read one. `net.gateways(root, person)` lists intermediaries individually necessary to reach that person. `net.canConverse(ids)` checks the view from every participant before a group exchange.
 
+## Resume an in-person meeting
+
+Use [links.js](protocol/links.js) to show each participant what still needs their attention. `pendingLinks` returns unfinished meetings and check-ins in order of expiry, with a peer ID, a deadline in milliseconds and the ID of each outstanding confirmation. A completed comparison remains in `match` during a check-in.
+
+```js
+import { pendingLinks, linkStatus, withdrawConfirmation } from './protocol/links.js'
+
+const waiting = pendingLinks(net, myPublicKey)
+const { direct, match, mine, theirs, expires } = linkStatus(net, myPublicKey, otherPublicKey)
+```
+
+Never sign automatically. If the person chooses to withdraw a first confirmation, call `withdrawConfirmation(net, myLocalIdentity, otherPublicKey, mine)` on the updated network immediately before signing. This returns a public cut body or throws if circumstances changed. See [unfinished meetings](docs/protocol.md#unfinished-meetings-and-check-ins).
+
 ## Check the paths behind a concern
 
 `net.concerns(viewer, subject)` gives a distance-weighted view with a cap per first link. Two first links can still meet at one intermediary. Use [review.js](protocol/review.js) to find actual separate routes for a single reason. This [vertex-disjoint paths](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.connectivity.disjoint_paths.node_disjoint_paths.html) calculation uses no external library.
