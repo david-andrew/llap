@@ -4,7 +4,7 @@
 
 # Pure reader policy over a previously checked graph. Assign integer IDs in
 # bytewise public key order. Only mutually confirmed, active links are edges.
-from p"lib/graph.dewy" import (Edge Graph Routes lookup route traverse)
+from p"lib/graph.dewy" import (Edge Graph Routes lookup route traverse components)
 
 let Network:type = [links:Graph blocks:array<Edge> frozen:array<int64>]
 let Concerns:type = [reporters:int64 branches:int64 total:rational]
@@ -83,4 +83,49 @@ let concerns = (net:Network viewer:int64 subject:int64 reports:array<int64>):>Co
         }
     }
     return [reporters=reporters branches=branches total=total]
+}
+
+let Circles:type = [
+    total:int64 groups:int64 edges:int64 alternative:int64 triangles:int64
+    label:array<int64> distances:array<int64>
+]
+
+# Ignore the viewer and everyone outside their view. Count paths that start
+# on different links by counting direct neighbors within each component.
+let circles = (net:Network viewer:int64):>Circles => {
+    let all = paths(net viewer)
+    let skip:array<int64> = []
+    let direct:array<int64> = []
+    let distances:array<int64> = []
+    let total:int64 = 0
+    let edges:int64 = 0
+    let triangles:int64 = 0
+    loop v in [0..net.links.length) {
+        let hops = lookup(all.distance v)
+        direct.push(0)
+        distances.push(0)
+        if hops <=? 0 { skip.push(v) }
+        if hops >? 0 { total += 1 }
+        if hops >=? 0 {
+            loop peer in net.links[v] {
+                let other = lookup(all.distance peer)
+                if peer >? v and other >=? 0 {
+                    edges += 1
+                    if hops =? 1 and other =? 1 { triangles += 1 }
+                }
+            }
+        }
+    }
+    let labels = components(net.links skip)
+    let groups:int64 = 0
+    loop v in [0..labels.length) {
+        let label = labels[v]
+        let hops = lookup(all.distance v)
+        if hops >? 0 and hops <? distances.length { distances[hops] = distances[hops] + 1 }
+        if label =? v { groups += 1 }
+        if label >=? 0 and label <? direct.length and hops =? 1 { direct[label] = direct[label] + 1 }
+    }
+    let alternative:int64 = 0
+    loop label in labels { if lookup(direct label) >? 1 { alternative += 1 } }
+    return [total=total groups=groups edges=edges alternative=alternative triangles=triangles label=labels distances=distances]
 }

@@ -20,6 +20,12 @@ Show an unfinished confirmation only while its signed time is within the ten-min
 
 To withdraw an outgoing first confirmation, the original device signs an ordinary non-blocking cut. Immediately before signing, check that the exact same half is still outstanding, the other side is empty, the pair is available and no direct link exists. Otherwise stop and review the new state. Never apply this shortcut to a check-in. A cut would sever the existing link. Share the signed update for other copies to observe the reset. Records in the old epoch stay public and cannot reconnect the pair.
 
+#### Meeting examples
+
+[meetings.txt](meetings.txt) gives small, language-independent examples for projecting already verified active records. Each case starts with a name and the viewer’s clock in milliseconds. The remaining input is a list of pairs of decimal integers giving signer side (0 or 1) and signed time. Their positions in the list start at 1 and stand for IDs ranked in ASCII order. These are unsigned examples. Never accept them as evidence that a meeting occurred.
+
+The seven numbers after `|` give the completed IDs for sides 0 and 1, last completed time, a 1 for a repeat check-in or 0 otherwise, the currently pending IDs for sides 0 and 1 and the earliest pending expiry. ID zero means absent. With no pending half, expiry is zero. The clock-skew example has one older and one slightly future signature that appear recent together but are too far apart to complete. Explain the time difference and ask both people to compare again when the older one expires.
+
 ### Human-readable comparison
 
 These displays use different inputs. Label them distinctly. Neither changes the signed event.

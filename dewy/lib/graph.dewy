@@ -106,3 +106,35 @@ let route = (paths:Routes target:int64):>array<int64> => {
     }
     return result
 }
+
+# Label each connected component by its least vertex. Excluded vertices have
+# label -1. All traversal is iterative, including on a long chain.
+let components = (graph:Graph excluded:array<int64>):>array<int64> => {
+    let labels:array<int64> = []
+    let seen:array<bool> = []
+    loop row in graph { labels.push(-1) seen.push(false) }
+    loop vertex in excluded {
+        if vertex >=? 0 and vertex <? seen.length { seen[vertex] = true }
+    }
+    loop start in [0..seen.length) {
+        if not seen[start] {
+            let queue:array<int64> = [start]
+            seen[start] = true
+            let next:int64 = 0
+            loop next <? queue.length {
+                let v = queue[next]
+                next += 1
+                if v >=? 0 and v <? labels.length { labels[v] = start }
+                if v >=? 0 and v <? graph.length {
+                    loop neighbor in graph[v] {
+                        if neighbor >=? 0 and neighbor <? seen.length and not seen[neighbor] {
+                            queue.push(neighbor)
+                            seen[neighbor] = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return labels
+}

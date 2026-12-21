@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+from p"lib/encoding.dewy" import decimal
+from p"links.dewy" import (Half LinkState link_state)
+$include_bytes(p"../docs/meetings.txt") as cases
+
+let _numbers = (state:LinkState):>array<int64> => {
+    let renewed:int64 = 0
+    if state.renewed { renewed = 1 }
+    return [state.paired0 state.paired1 state.checked renewed state.pending0 state.pending1 state.expires]
+}
+
+let _check_line = (line:string):>bool => {
+    let halves = line.split(" | ")
+    if halves.length not =? 2 return false
+    let items = halves[0].split(" ")
+    let want = halves[1].split(" ")
+    if items.length <? 2 or items.length % 2 not =? 0 or want.length not =? 7 return false
+    let now = decimal(items[1])
+    let history:array<Half> = []
+    let i:int64 = 2
+    loop i >=? 2 and i <? items.length {
+        let side = decimal(items[i])
+        i += 1
+        if i <? 0 or i >=? items.length return false
+        history.push([side=side time=decimal(items[i])])
+        i += 1
+    }
+    let state = link_state(history now)
+    if not state.valid return false
+    let result = _numbers(state)
+    let j:int64 = 0
+    loop j <? result.length and j <? want.length {
+        if result[j] not =? decimal(want[j]) return false
+        j += 1
+    }
+    return j =? 7
+}
+
+let check_meetings = ():>int64 => {
+    let input = cases as string | none
+    match input {
+        <none> => { return -1 }
+        text:string => {
+            let checked:int64 = 0
+            loop line in text.trim.split("\n") {
+                let clean = line.trim
+                if clean.length >? 0 and clean[0] not =? "#" {
+                    if not _check_line(clean) return -1
+                    checked += 1
+                }
+            }
+            return checked
+        }
+    }
+}

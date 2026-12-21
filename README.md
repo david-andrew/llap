@@ -10,7 +10,7 @@ Two signatures establish that the keys made those statements. People can lie, au
 
 ## Implementations
 
-The [JavaScript modules](protocol/) handle signing, verification, replay and transport. A separate [pure Dewy reader](dewy/) reproduces comparison words, paths, group eligibility, required intermediaries and report weights from a checked graph. The optional interoperability test compares the two implementations. The [wire specification](docs/protocol.md) is language independent.
+The [JavaScript modules](protocol/) handle signing, verification, replay and transport. A separate [pure Dewy reader](dewy/) reproduces comparison words, link status, paths, circles, group eligibility, required intermediaries and report weights from checked inputs. The optional interoperability test compares the two implementations. The [wire specification](docs/protocol.md) is language independent and includes [meeting examples](docs/protocol.md#meeting-examples) for other implementations.
 
 ## Run your own relay
 

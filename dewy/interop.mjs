@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { Network } from '../protocol/network.js'
+import { circles } from '../protocol/reach.js'
 import {
   meetingFingerprint,
   profileFingerprint,
@@ -47,6 +48,10 @@ assert.deepEqual(
 )
 check('cut ' + list((await meetingFingerprint(a, b, [b])).positions))
 check('both ' + list((await meetingFingerprint(a, b, [a, b])).positions))
+const cases = (await file('../docs/meetings.txt'))
+  .split(/\r?\n/)
+  .filter((line) => line && !line.startsWith('#'))
+check('meetings ' + cases.length)
 
 const id = (i) => String(i).padStart(2, '0')
 function rational(value) {
@@ -85,6 +90,24 @@ for (let initial = 1; initial <= 16; initial++) {
     const viewer = id(i)
     const members = [i, (i + 1) % n, (i + 2) % n].map(id)
     check('links ' + i + ' ' + net.canConverse(members))
+    const c = circles(net, viewer)
+    const labels = Array(n).fill(-1)
+    for (const { members } of c.groups)
+      for (const member of members) labels[Number(member)] = Number(members[0])
+    const distances = Array.from({ length: n }, (_, i) => c.distances.get(i) ?? 0)
+    check(
+      [
+        'circles',
+        i,
+        c.total,
+        c.groups.length,
+        c.edges,
+        c.alternative,
+        c.triangles,
+        list(labels),
+        list(distances),
+      ].join(' '),
+    )
     groups++
     for (let j = 0; j < n; j++) {
       const subject = id(j)
@@ -111,8 +134,10 @@ for (let initial = 1; initial <= 16; initial++) {
 assert.equal(row, output.length)
 console.log(
   'Dewy and JavaScript agree on 14 digests, 4 word comparisons, ' +
+    cases.length +
+    ' meeting cases, ' +
     groups +
-    ' groups and ' +
+    ' group and circle checks and ' +
     pairs +
     ' network views.',
 )

@@ -61,3 +61,19 @@ let bytes_before = (a:string b:string):>bool => {
     }
     return left.length <? right.length
 }
+
+# Strict unsigned ASCII decimal that fits in a nonnegative int64. A negative
+# result indicates a missing digit, invalid byte or overflow.
+let decimal = (text:string):>int64 => {
+    if text.length =? 0 return -1
+    let value:int64 = 0
+    let bytes = text as array<uint8>
+    loop byte in bytes {
+        let digit = (byte as int64) - 48
+        if digit <? 0 or digit >? 9 return -1
+        if value >? 922337203685477580 return -1
+        if value =? 922337203685477580 and digit >? 7 return -1
+        value = value * 10 + digit
+    }
+    return value
+}

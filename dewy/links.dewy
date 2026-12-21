@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Project two participants' verified, active confirmations in a single cut
+# epoch. The array is in ASCII event ID order. Output IDs start at one.
+let Half:type = [side:int64 time:int64]
+let LinkState:type = [
+    valid:bool paired0:int64 paired1:int64 checked:int64 renewed:bool
+    pending0:int64 pending1:int64 expires:int64
+]
+
+let _empty = (valid:bool):>LinkState =>
+    [valid=valid paired0=0 paired1=0 checked=0 renewed=false pending0=0 pending1=0 expires=0]
+
+let _valid_time = (value:int64):>bool => value >=? 0 and value <=? 9007199254740991
+
+# Stable ordering preserves the ASCII tie break even for equal timestamps.
+let _order = (history:array<Half>):>array<int64> => {
+    let result:array<int64> = []
+    let i:int64 = 0
+    loop event in history {
+        let at = result.length
+        result.push(i)
+        loop at >? 0 and at <? result.length {
+            let previous = result[at - 1]
+            if previous <? 0 or previous >=? history.length return []
+            if history[previous].time <=? event.time break
+            result[at] = previous
+            at -= 1
+        }
+        if at >=? 0 and at <? result.length { result[at] = i }
+        i += 1
+    }
+    return result
+}
+
+let link_state = (history:array<Half> now:int64):>LinkState => {
+    if not _valid_time(now) return _empty(false)
+    let state = _empty(true)
+    let order = _order(history)
+    if order.length not =? history.length return _empty(false)
+    let left:int64 = 0
+    let right:int64 = 0
+    let left_time:int64 = 0
+    let right_time:int64 = 0
+    loop i in order {
+        if i <? 0 or i >=? history.length return _empty(false)
+        let event = history[i]
+        if not _valid_time(event.time) return _empty(false)
+        if event.side =? 0 {
+            left = i + 1
+            left_time = event.time
+        } else if event.side =? 1 {
+            right = i + 1
+            right_time = event.time
+        } else return _empty(false)
+        if left >? 0 and right >? 0 and left_time - right_time <? 600000 and right_time - left_time <? 600000 {
+            state.renewed = state.paired0 >? 0
+            state.paired0 = left
+            state.paired1 = right
+            state.checked = event.time
+            left = 0
+            right = 0
+        }
+    }
+    if left >? 0 and now - left_time <? 600000 and left_time - now <? 600000 {
+        state.pending0 = left
+        state.expires = left_time + 600000
+    }
+    if right >? 0 and now - right_time <? 600000 and right_time - now <? 600000 {
+        state.pending1 = right
+        if state.expires =? 0 or right_time + 600000 <? state.expires {
+            state.expires = right_time + 600000
+        }
+    }
+    return state
+}
