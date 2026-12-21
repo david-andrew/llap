@@ -14,6 +14,18 @@ The [JavaScript modules](protocol/) handle signing, verification, replay and tra
 
 The [C11 implementation](c/) provides independent one-time proof verification and comparison words using OpenSSL. A C service can verify control of a profile key without running JavaScript. It still needs a current trusted view of the network to evaluate a connection.
 
+### Check a new reader
+
+The [signed replay cases](docs/replay.json) come with [expected outcomes](docs/protocol.md#signed-replay-cases) for independent implementations. Try the JavaScript reader with `node examples/replay.mjs`. It runs offline and keeps no profiles or signing keys. The fixtures cover repeated delivery, separate device streams, link resets, conflicting copies, report paths and records whose prerequisites are missing.
+
+To test another reader, have it accept a single UTF-8 JSON object on standard input and write its results as JSON on standard output. Substitute its actual command for `my-reader`.
+
+```sh
+node examples/replay.mjs --input | my-reader | node examples/replay.mjs --check
+```
+
+Use `--output` for a complete result from the [reference program](examples/replay.mjs). The checker exits unsuccessfully on missing, extra or different answers. A reader can also use the JSON fixture on its own without Node. These are examples of local consistency. A passing result cannot establish a production implementation's safety.
+
 ## Run your own relay
 
 The relay uses plain JavaScript. There is no dependency install, code generation or build. Use Node 24.12 or later for the optional SQLite relay, command-line examples and tests. A browser client only needs to serve the files in `protocol/` over HTTPS and can omit `relay.js`.

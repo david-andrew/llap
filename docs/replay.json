@@ -1,0 +1,1418 @@
+{
+  "format": "llap-replay/1",
+  "now": 1700000060000,
+  "records": {
+    "A": {
+      "id": "htVJip4p6STbbIk8iqLs1FLP3wskqJnGYWgrH_hWI2w",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "kind": "person",
+          "type": "profile",
+          "name": "Ash",
+          "bio": "In the park 🖖",
+          "box": "U7yrC5QBRe8_hCVMA5YnNU7Vwgft-Q8bAvpKmscsbBQ"
+        },
+        "sig": "GiB-Pu9gFFPhq_8Zr5Jn4XgmWzgFJfgmL83Jtnhf7hZ4Jzq5eFB8ncHU7b0gTsaugGMvhtOyqkjjm_x5eG-_Ag"
+      }
+    },
+    "B": {
+      "id": "E5Ikckjzb_AsgFMmrn8Qc91U6-VaoZgf0X1qr2r5_nQ",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "kind": "person",
+          "type": "profile",
+          "name": "Birch",
+          "bio": "",
+          "box": "NgNlcKyC0rlybpW74MWsHazwqt3chcR6S_BDPkxsPTw"
+        },
+        "sig": "VdsbiKUHc0RGEexbYRVHMP41nmVyYpRP_rt5CXchlHcm4MlWGRwqRqQzluV45LLa6B5BUA1PcPexlZ8m5WVuCQ"
+      }
+    },
+    "C": {
+      "id": "9ZmDDrNSE0OQHlFL0RuBtWelH8u8dYWSQ-jkNM-TvjM",
+      "wire": {
+        "v": 1,
+        "author": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "kind": "person",
+          "type": "profile",
+          "name": "Cedar",
+          "bio": "",
+          "box": "id0hN489NDW9qboNBfOuhrRU0wZGWWHi6Evx4io3fxs"
+        },
+        "sig": "vjErWfx3_O512lVs1yr4itXdyrrHRO0VtfR_g7j_clD9LFjI-Z1tQQqy9AAnFYqiY-Jflnh_DVjQLUpOp1DoDw"
+      }
+    },
+    "D": {
+      "id": "N1PI_At0L8h9WVhon0CW_MUA4Wrec8zX6QW-jBLiQcw",
+      "wire": {
+        "v": 1,
+        "author": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "kind": "person",
+          "type": "profile",
+          "name": "Dale",
+          "bio": "",
+          "box": "eFmpuwJzXoF7nJz1Gieyqtdmvn3syd00SOb5gcBDYVk"
+        },
+        "sig": "AyxGPnfIdK65IGH8QyBxEKjPLff3MvfDXsiDYtkIFvnJ8gIa1aRC7y_OhN-LKZycLEddT2J-v85TcFrQFZ-YBg"
+      }
+    },
+    "ab": {
+      "id": "pdZTTGtDWzOj4ico6zHzVZqnVIbYI5oDKDyGr-7SgKU",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "htVJip4p6STbbIk8iqLs1FLP3wskqJnGYWgrH_hWI2w",
+        "time": 1700000001000,
+        "body": {
+          "type": "meet",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "epoch": []
+        },
+        "sig": "XpHeO8ULkjX7wcTNJpYnwCrEE_2io-5KFBooX5Cqyf50d5inRL64_28vtlL9Wq0Doc93O6rDbXIMatJqnoW6Cg"
+      }
+    },
+    "ba": {
+      "id": "f9eI-shY8fEu_3esd7MRDJVMXaJbVBH6UgyzwFTOK38",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": "E5Ikckjzb_AsgFMmrn8Qc91U6-VaoZgf0X1qr2r5_nQ",
+        "time": 1700000001000,
+        "body": {
+          "type": "meet",
+          "to": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+          "epoch": []
+        },
+        "sig": "PrAfQndPWcnCV6UXyHF0fjlg5QsC62UPT1Ke30uA4VmsRD4azn-hrLT_rkjgBZ8Jrk_Czl0XTVeK3jMSNvCiBQ"
+      }
+    },
+    "grant": {
+      "id": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "pdZTTGtDWzOj4ico6zHzVZqnVIbYI5oDKDyGr-7SgKU",
+        "time": 1700000001100,
+        "body": {
+          "type": "device",
+          "action": "grant",
+          "key": "yr0r2Dj5-b65q33R8b8a8_43XxMs-JsSb0jWFP9Ui04",
+          "box": "sBQfl9_KmEFGv1emNdqGZv2Bmp0eGfOLUMyemxK-q2E"
+        },
+        "sig": "6XWYEXOMyjZRYwtK6Gsnec34WrxvujxjwrNBwYyhnwAwV2X0eJ7o7CysQcqoSjdwgLYa5k-Z6LMmTZ6llps_Cw"
+      }
+    },
+    "note": {
+      "id": "38opPgjZ8r4Gxt9TrD-AaK3Fc53Bsvr4bhRJr8MFzzw",
+      "wire": {
+        "v": 2,
+        "device": "yr0r2Dj5-b65q33R8b8a8_43XxMs-JsSb0jWFP9Ui04",
+        "grant": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "time": 1700000001200,
+        "body": {
+          "type": "post",
+          "text": "“Meet here?”\n屋根の下で。",
+          "topic": "Books",
+          "place": "Library"
+        },
+        "sig": "EQg26KuVIDctwG6qWIRD-TwFZfVe6AQulJyLKT5sO6GlT2PxyC-6TQauB5ERB1r_ZMO90y9AMzxuBTBV5fqMAw"
+      }
+    },
+    "againAB": {
+      "id": "ipEQU_FTRQW9KUXxZQ3DqQxhcUC2bp9j_Lu2Na0lwhg",
+      "wire": {
+        "v": 2,
+        "device": "yr0r2Dj5-b65q33R8b8a8_43XxMs-JsSb0jWFP9Ui04",
+        "grant": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "38opPgjZ8r4Gxt9TrD-AaK3Fc53Bsvr4bhRJr8MFzzw",
+        "time": 1700000002000,
+        "body": {
+          "type": "meet",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "epoch": []
+        },
+        "sig": "hgs4zzpwoqPJeM3R_xXbnDJRRGzeYYX_Z16hPK2mMo23RA0dNlZXYoGeZiwlaohv5p9tYCkIseKdgyddlBpjAQ"
+      }
+    },
+    "againBA": {
+      "id": "WigC0SQNt5p5HLlrq9Ftnx95bMYqiBrUN4GCXCJIBXA",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": "f9eI-shY8fEu_3esd7MRDJVMXaJbVBH6UgyzwFTOK38",
+        "time": 1700000002100,
+        "body": {
+          "type": "meet",
+          "to": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+          "epoch": []
+        },
+        "sig": "s8er1i5GF-ic6K5ZK6JwIlYiPBOIizs4xh_mQ1ZKcjACABibymwGMqSH3vl9GQksbs3SgYm0DS2rfYfx3uSUCw"
+      }
+    },
+    "revoke": {
+      "id": "iro9NyCJNrdRNCSI-jXm_DmSfnJCGWh0ym3y3-sP1Gc",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "time": 1700000002300,
+        "body": {
+          "type": "device",
+          "action": "revoke",
+          "grant": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+          "keep": "38opPgjZ8r4Gxt9TrD-AaK3Fc53Bsvr4bhRJr8MFzzw"
+        },
+        "sig": "ErcPG2TA-DYotG0xzs3aEEHliCWJwZ6sLwFMfqbUs8PBDZHcYyRzWzUwbwaqRMRShAMs03H4zTg7W_7BQmyXDg"
+      }
+    },
+    "block": {
+      "id": "sPm_CnMXrULOzFmuwx911qgdbjKvBa6elQf-p9cI6kA",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "iro9NyCJNrdRNCSI-jXm_DmSfnJCGWh0ym3y3-sP1Gc",
+        "time": 1700000002400,
+        "body": {
+          "type": "cut",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "block": true
+        },
+        "sig": "wSB_txlmL-aO1ybwXRYJmugMg6QyQPunxpnnm0r3xMERBFNeq-8jN0Ds4mX7v0CBHSWAOdq5copmWIPC75-dDA"
+      }
+    },
+    "unblock": {
+      "id": "Kf7DNKezmL44tiZePg0kn97rEh6v-pEDeYN46iMDI5M",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "sPm_CnMXrULOzFmuwx911qgdbjKvBa6elQf-p9cI6kA",
+        "time": 1700000002500,
+        "body": {
+          "type": "cut",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "block": false
+        },
+        "sig": "x4uKBzrFK2EINuN-rcBRUQwI6J9xZ_iOivkPsnIsz-bz9mlRIK5ceP3pIqQlMuwsm8ifPEEXnKRWUyXGmvqKBw"
+      }
+    },
+    "cutB": {
+      "id": "HydIedVs5UKHJ1Ab3whdacUkVKl3QIfokyvPr9ta-hI",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": "WigC0SQNt5p5HLlrq9Ftnx95bMYqiBrUN4GCXCJIBXA",
+        "time": 1700000002550,
+        "body": {
+          "type": "cut",
+          "to": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+          "block": false
+        },
+        "sig": "s-PRSmE2ulo8bhNPem50BWk7yJEf_jPRAIhlSiwFPXDbbJ6aX2Q3c-NVSzBd1xOICxmqhVb9CxwLws4ijSVOAw"
+      }
+    },
+    "newAB": {
+      "id": "qqzdveTADtVzMPYQTdvBac3DZE-h8f6tdiO8ScIDD-c",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "Kf7DNKezmL44tiZePg0kn97rEh6v-pEDeYN46iMDI5M",
+        "time": 1700000002600,
+        "body": {
+          "type": "meet",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "epoch": [
+            "HydIedVs5UKHJ1Ab3whdacUkVKl3QIfokyvPr9ta-hI",
+            "Kf7DNKezmL44tiZePg0kn97rEh6v-pEDeYN46iMDI5M"
+          ]
+        },
+        "sig": "SQiRrYm-WplG9ZoY5NN68ElkMwbkM7742x1fU3xtOzWs0edfUpgERf-B2_9pVv3usS771ny7RhH3NH7B8uvKBA"
+      }
+    },
+    "newBA": {
+      "id": "LobdvsrAjHNOsz5M6XFUlPd4Sr8ZmOh4gMSchlMUtvw",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": "HydIedVs5UKHJ1Ab3whdacUkVKl3QIfokyvPr9ta-hI",
+        "time": 1700000002600,
+        "body": {
+          "type": "meet",
+          "to": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+          "epoch": [
+            "HydIedVs5UKHJ1Ab3whdacUkVKl3QIfokyvPr9ta-hI",
+            "Kf7DNKezmL44tiZePg0kn97rEh6v-pEDeYN46iMDI5M"
+          ]
+        },
+        "sig": "0kKO8D-pXn94-NnjTTWqrASQOEHWyH9DozScHhhvOwFHL5BanCvRhwGibwSz358_ZbM9pRmgKgh21vRV9lMoCw"
+      }
+    },
+    "otherNote": {
+      "id": "17QbjrIJYFzSS2g-u6xZ3hvTDESQHeepo1cVMzZDtH4",
+      "wire": {
+        "v": 2,
+        "device": "yr0r2Dj5-b65q33R8b8a8_43XxMs-JsSb0jWFP9Ui04",
+        "grant": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "time": 1700000001300,
+        "body": {
+          "type": "post",
+          "text": "A different day.",
+          "topic": "Books",
+          "place": "Library"
+        },
+        "sig": "WVE6JYHf4saldieiDFN0OlENUKd7MMoXUf426BUT0lXV1Ck3DitL0j842Tj6kzZRyD6rSlWIcM7QaDzujmsYBg"
+      }
+    },
+    "otherPrimary": {
+      "id": "84UMjmeaxy3xqnggpT1VxnQYN6C_2l6ybPzdCfCpKCY",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "pdZTTGtDWzOj4ico6zHzVZqnVIbYI5oDKDyGr-7SgKU",
+        "time": 1700000001300,
+        "body": {
+          "type": "post",
+          "text": "A different copy.",
+          "topic": "Books",
+          "place": "Library"
+        },
+        "sig": "f_7Xa5tukcjj1BTSDviv-ccBth14N9GuIB09-GSRIUZb1ea0r8gGKdoekfSmTYNb2sxjO8h4qLy9dxvrtFUhCQ"
+      }
+    },
+    "bc": {
+      "id": "zx1ebC3fKkheD2wxTz9f8d5Ew4n4nsN5aUQ2Yppe0RM",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": "WigC0SQNt5p5HLlrq9Ftnx95bMYqiBrUN4GCXCJIBXA",
+        "time": 1700000003000,
+        "body": {
+          "type": "meet",
+          "to": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+          "epoch": []
+        },
+        "sig": "gIz4C1Vsv23YgWkb05Muawtv4v6Bf0JzTZWIrWEm63wuwt4QMJZTbSgGPF3kOjsVkehMmQ6O2AZEuEciuJ7wDQ"
+      }
+    },
+    "cb": {
+      "id": "tGsTyKCREnhOgiqdQmnS7rHrS6T975x_FbyBHLmfia4",
+      "wire": {
+        "v": 1,
+        "author": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+        "prev": "9ZmDDrNSE0OQHlFL0RuBtWelH8u8dYWSQ-jkNM-TvjM",
+        "time": 1700000003000,
+        "body": {
+          "type": "meet",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "epoch": []
+        },
+        "sig": "l1E6Fvcwm4rU5XSxGkS6VpXgUsWmR1Yg8eh-nYTSfsKHK0rp2oO_Z76c1oU-8aU_RTLLhCYm_ysRd0udJSd_AA"
+      }
+    },
+    "cd": {
+      "id": "e_ntdU0uxQYXpYw-WKFbn1v3EOIM35-WfrNJRm_waeo",
+      "wire": {
+        "v": 1,
+        "author": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+        "prev": "tGsTyKCREnhOgiqdQmnS7rHrS6T975x_FbyBHLmfia4",
+        "time": 1700000003100,
+        "body": {
+          "type": "meet",
+          "to": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+          "epoch": []
+        },
+        "sig": "SqOjyUV-EgKtQZlCHyPdq83FfH19ZhyrVPK9WxUKL5O5nXjLSUoA21sB5fFFEvnqCnzG4nX7sm0wre9-T-7HCQ"
+      }
+    },
+    "dc": {
+      "id": "QNxWRpm-ZD-9ZyZmIITa-GppAG6VDWRZ-JxYdWWhUNo",
+      "wire": {
+        "v": 1,
+        "author": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+        "prev": "N1PI_At0L8h9WVhon0CW_MUA4Wrec8zX6QW-jBLiQcw",
+        "time": 1700000003100,
+        "body": {
+          "type": "meet",
+          "to": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+          "epoch": []
+        },
+        "sig": "czgjipajdjwmiLuYriG86wMjWxasgbbuXorihLgWSWUG7I2HgghL-P_w1bMJ04l32k8HBwrLsuqxKb21YvBwDQ"
+      }
+    },
+    "flagB": {
+      "id": "TOfsSdMzFFMFgWkTYsLEsF9_vQ0UupkN8VMw-8Gjyys",
+      "wire": {
+        "v": 1,
+        "author": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+        "prev": "zx1ebC3fKkheD2wxTz9f8d5Ew4n4nsN5aUQ2Yppe0RM",
+        "time": 1700000003200,
+        "body": {
+          "type": "report",
+          "to": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+          "reason": "Spam"
+        },
+        "sig": "kxEKWarmuowob9JJaKBNY5-DEfwN71sz-X2qohnC3Z3j5CjyQxSgSiq3bhhPLuA2w_s3tPq7vab-972vJYq0Cw"
+      }
+    },
+    "flagD": {
+      "id": "-EcOnyCy8UBRUkrryTRsjQ4Uo3V4D83aBxJTb3R5rkg",
+      "wire": {
+        "v": 1,
+        "author": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+        "prev": "QNxWRpm-ZD-9ZyZmIITa-GppAG6VDWRZ-JxYdWWhUNo",
+        "time": 1700000003250,
+        "body": {
+          "type": "report",
+          "to": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+          "reason": "Spam"
+        },
+        "sig": "Y2oOIziwCbD3-MNlgZNbBDxyX6TVgzlyHxK7GsG-ALmPhAkDPt2YZsgAS3gIRAbAfIi9TEH7NXsqi6Iy4h9uBg"
+      }
+    },
+    "ad": {
+      "id": "SgjMXxet-qO6B4-2USupD6YOU8jvj7N7VsT7EC1FE-M",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "Fk3L9ZOzwXjVEcyiXT-xjqxUI7egXcyhL9saoKZDVdY",
+        "time": 1700000003400,
+        "body": {
+          "type": "meet",
+          "to": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+          "epoch": []
+        },
+        "sig": "_MzDWZRNkjT2L0HU3DsnzcrxlXG-5JnL_U47xcFDXqet_4liAUv6pw_TU64cSq03sEH85AN6H6sfa8ClBk9kAw"
+      }
+    },
+    "da": {
+      "id": "Vk3mN5JRS_gk6Q6NCgmuhAVI1NvtdWDESLhHEgu7FZs",
+      "wire": {
+        "v": 1,
+        "author": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+        "prev": "-EcOnyCy8UBRUkrryTRsjQ4Uo3V4D83aBxJTb3R5rkg",
+        "time": 1700000003400,
+        "body": {
+          "type": "meet",
+          "to": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+          "epoch": []
+        },
+        "sig": "YW4oCcNklMxLElvqHTOQFV5qDcAk043An4Zu8nlL6QoPduNmidXRqqZej6Fq5n4D9DIwbRW01Gobo6qExR-GAA"
+      }
+    },
+    "hide": {
+      "id": "ECr4Wk8ZW6hs-TqmJT_T0ForHAkT7yMEXFcN79wFATs",
+      "wire": {
+        "v": 1,
+        "author": "s7nJONPNzrtkClOA2FRhMkJwsDQzVgS3y_b7frLLK2k",
+        "prev": "SgjMXxet-qO6B4-2USupD6YOU8jvj7N7VsT7EC1FE-M",
+        "time": 1700000003500,
+        "body": {
+          "type": "cut",
+          "to": "PliY6IwCw2GZzT0ExYoIO8L7zZIQYybMfp64kaViDh8",
+          "block": true
+        },
+        "sig": "Rckqx9fAZkH_Z86GrY4RaGkYl-v1oIsIAOW6ya-VhNnc3lfac5mtS6Cy-qm3wMy9U5aGQEylb8ims4emkz0kAw"
+      }
+    },
+    "clearD": {
+      "id": "QOpi0eQt_G2V_nfvSd9MZ4O8SbAjuHRtOgtCEXhDIKk",
+      "wire": {
+        "v": 1,
+        "author": "cWaRWF0vpJSGVEgxRQCkFcLg4kcX8eSHGojaPeoVXqI",
+        "prev": "Vk3mN5JRS_gk6Q6NCgmuhAVI1NvtdWDESLhHEgu7FZs",
+        "time": 1700000003600,
+        "body": {
+          "type": "report",
+          "to": "6d88GhNgYX_foMlnqwdcfvvslQ1k5sGxa4Foeygha2M",
+          "reason": null
+        },
+        "sig": "8JNyuRymNMdnGNfxEtJgC_rjbmV4nSIIZF7f3QbSJtuPqrDv-l0OAscV0ul-A0EUduFkgriPpcbR4-5fs_JABg"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "one-half",
+      "replay": [
+        "A",
+        "B",
+        "ab"
+      ],
+      "expect": {
+        "tip": "8oVpOSQL4bn5YV9dWEcWXmO_Sf9U-Ewb0zeprJ2ZFyM",
+        "heads": {
+          "A": "ab",
+          "B": "B"
+        },
+        "pair": {
+          "pending": [
+            "ab"
+          ]
+        },
+        "messages": []
+      }
+    },
+    {
+      "name": "matching-halves",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba"
+      ],
+      "expect": {
+        "tip": "3HEP3FIWlU__ngpl35YNQCA_HW8ET1DADVXbHJqJu2c",
+        "heads": {
+          "A": "ab",
+          "B": "ba"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ]
+        },
+        "messages": [
+          "AB"
+        ]
+      }
+    },
+    {
+      "name": "reverse-and-repeat",
+      "replay": [
+        "B",
+        "A",
+        "ba",
+        "ba",
+        "ab",
+        "A"
+      ],
+      "expect": {
+        "tip": "07ZH-cLC593U04jElNoLmqS9eAJTPWChewpMTt4J67g",
+        "heads": {
+          "A": "ab",
+          "B": "ba"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ]
+        },
+        "messages": [
+          "AB"
+        ]
+      }
+    },
+    {
+      "name": "refresh-started",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "againBA"
+      ],
+      "expect": {
+        "tip": "OcONZGWfyjOeO6QrdVxn3MHqFn-jGMWCGIVPmFdfa_M",
+        "heads": {
+          "A": "ab",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ]
+      }
+    },
+    {
+      "name": "refresh-both",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA"
+      ],
+      "expect": {
+        "tip": "kgicMkSCkRIooxASUrCdgryZlGDvgvzEkEgz1Gf_PJE",
+        "heads": {
+          "A": "grant",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "againAB",
+            "againBA"
+          ],
+          "renewed": true
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "againAB"
+          ]
+        }
+      }
+    },
+    {
+      "name": "secondary-first",
+      "replay": [
+        "B",
+        "A",
+        "ab",
+        "grant",
+        "note",
+        "againAB",
+        "ba",
+        "againBA"
+      ],
+      "expect": {
+        "tip": "IyVCxx1niHndDjTU7HRrtAuAOohHa-9vALJo7qbdTU0",
+        "heads": {
+          "A": "grant",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "againAB",
+            "againBA"
+          ],
+          "renewed": true
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "againAB"
+          ]
+        }
+      }
+    },
+    {
+      "name": "primary-first",
+      "replay": [
+        "B",
+        "A",
+        "ba",
+        "againBA",
+        "ab",
+        "grant",
+        "note",
+        "againAB"
+      ],
+      "expect": {
+        "tip": "K5uDywaU8G-xHGWPGCNh72lQh3-tLeev2IPyJZhB4fg",
+        "heads": {
+          "A": "grant",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "againAB",
+            "againBA"
+          ],
+          "renewed": true
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "againAB"
+          ]
+        }
+      }
+    },
+    {
+      "name": "revoke-after",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA",
+        "revoke"
+      ],
+      "expect": {
+        "tip": "IvN3PMhCT62njKscnrXAog4NP85TTBdz0kSwOx6qotU",
+        "heads": {
+          "A": "revoke",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB"
+        ]
+      }
+    },
+    {
+      "name": "revoke-before",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "revoke",
+        "againBA",
+        "againAB"
+      ],
+      "expect": {
+        "tip": "jgKz1ZiAM0ARoZ4pXcMc2CV6eECx8Jzrg57q7VoQErM",
+        "heads": {
+          "A": "revoke",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB"
+        ]
+      }
+    },
+    {
+      "name": "block",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA",
+        "revoke",
+        "block"
+      ],
+      "expect": {
+        "tip": "MMY6-Y-i8ab6zFJJ71675BHqUS9R-rbIo2bGwPJYPjo",
+        "heads": {
+          "A": "block",
+          "B": "againBA"
+        },
+        "pair": {
+          "blocked": true,
+          "epoch": [
+            "block"
+          ]
+        },
+        "messages": [],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB"
+        ]
+      }
+    },
+    {
+      "name": "late-old-half",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "revoke",
+        "block",
+        "unblock",
+        "againBA"
+      ],
+      "expect": {
+        "tip": "63SZQMfocJPjx_dodSDyjk8dALEIMBxPSkXzZ4nIEa8",
+        "heads": {
+          "A": "unblock",
+          "B": "againBA"
+        },
+        "pair": {
+          "epoch": [
+            "unblock"
+          ]
+        },
+        "messages": [],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "archived": [
+          "againBA"
+        ]
+      }
+    },
+    {
+      "name": "reset-both",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA",
+        "revoke",
+        "block",
+        "unblock",
+        "cutB"
+      ],
+      "expect": {
+        "tip": "3jk4IDQka88mmhdv1fTxoI0YzGqBkJKtgDjnV7tyOnc",
+        "heads": {
+          "A": "unblock",
+          "B": "cutB"
+        },
+        "pair": {
+          "epoch": [
+            "cutB",
+            "unblock"
+          ]
+        },
+        "messages": [],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB"
+        ]
+      }
+    },
+    {
+      "name": "new-meeting",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA",
+        "revoke",
+        "block",
+        "unblock",
+        "cutB",
+        "newBA",
+        "newAB"
+      ],
+      "expect": {
+        "tip": "bXVzxrcb2uygW3hilRfIJ-twfe8PJ-v5WB7lfV5cKZI",
+        "heads": {
+          "A": "newAB",
+          "B": "newBA"
+        },
+        "pair": {
+          "epoch": [
+            "cutB",
+            "unblock"
+          ],
+          "match": [
+            "newAB",
+            "newBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB"
+        ]
+      }
+    },
+    {
+      "name": "conflicting-device",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA",
+        "otherNote"
+      ],
+      "expect": {
+        "tip": "1mL9HQzadKe_pWWm0ywcr9E14blMNRtD3ZzW2V-SLTA",
+        "heads": {
+          "A": "grant",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "conflict",
+            "grant"
+          ]
+        },
+        "withdrawn": [
+          "againAB",
+          "note",
+          "otherNote"
+        ]
+      }
+    },
+    {
+      "name": "resolve-device",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "againAB",
+        "againBA",
+        "otherNote",
+        "revoke"
+      ],
+      "expect": {
+        "tip": "AJtlaqAX-NWtZBIplhSnTAT7YpHnMPVrY9f5mbtZqOg",
+        "heads": {
+          "A": "revoke",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB",
+          "otherNote"
+        ]
+      }
+    },
+    {
+      "name": "other-device-order",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "otherNote",
+        "note",
+        "againAB",
+        "againBA",
+        "revoke"
+      ],
+      "expect": {
+        "tip": "APgAskY32DbhnLaihABiHdUNor6t4c2BhkhUSf_gYdI",
+        "heads": {
+          "A": "revoke",
+          "B": "againBA"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "withdrawn": [
+          "againAB",
+          "otherNote"
+        ]
+      }
+    },
+    {
+      "name": "conflicting-primary",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "otherPrimary"
+      ],
+      "expect": {
+        "tip": "2PSY9nkv-3O2WZ25YcBGpiA9X3pEicmDcmW__TB-wrU",
+        "heads": {
+          "B": "ba"
+        },
+        "pair": {
+          "blocked": true
+        },
+        "messages": [],
+        "frozen": [
+          "A"
+        ],
+        "archived": [
+          "otherPrimary"
+        ]
+      }
+    },
+    {
+      "name": "archived-grant",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "otherPrimary",
+        "grant",
+        "note"
+      ],
+      "expect": {
+        "tip": "UcwUlix09pSQwxYu_RrKrBmFTiwuMATJhO76H1YOckU",
+        "heads": {
+          "B": "ba"
+        },
+        "pair": {
+          "blocked": true
+        },
+        "messages": [],
+        "frozen": [
+          "A"
+        ],
+        "archived": [
+          "grant"
+        ],
+        "withdrawn": [
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "one-sided-reports",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "C",
+        "D",
+        "grant",
+        "againBA",
+        "bc",
+        "cb",
+        "cd",
+        "dc",
+        "flagB",
+        "flagD"
+      ],
+      "expect": {
+        "tip": "959QY_lp3LhUc5vTkpDFmnswDVQfMELnbPp6IgvTtTM",
+        "heads": {
+          "A": "grant",
+          "B": "flagB",
+          "C": "cd",
+          "D": "flagD"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB",
+          "AC",
+          "AD",
+          "BC",
+          "BD",
+          "CD"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "grant"
+          ]
+        },
+        "concerns": {
+          "B": 1,
+          "D": 0
+        }
+      }
+    },
+    {
+      "name": "two-approaches",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "C",
+        "D",
+        "grant",
+        "againBA",
+        "bc",
+        "cb",
+        "cd",
+        "dc",
+        "flagB",
+        "flagD",
+        "ad",
+        "da"
+      ],
+      "expect": {
+        "tip": "Soh3mse_A2wwWSH8uWEoMSqtFXUxB1DrEplVBHGjZUg",
+        "heads": {
+          "A": "ad",
+          "B": "flagB",
+          "C": "cd",
+          "D": "da"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB",
+          "AC",
+          "AD",
+          "BC",
+          "BD",
+          "CD"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "grant"
+          ]
+        },
+        "concerns": {
+          "B": 1,
+          "D": 1
+        }
+      }
+    },
+    {
+      "name": "blocked-despite-detour",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "C",
+        "D",
+        "grant",
+        "againBA",
+        "bc",
+        "cb",
+        "cd",
+        "dc",
+        "flagB",
+        "flagD",
+        "ad",
+        "da",
+        "hide"
+      ],
+      "expect": {
+        "tip": "WtZCZ-0m918xSEALLkH8MFp3zqtOBi3TmSFoPJP3EpE",
+        "heads": {
+          "A": "hide",
+          "B": "flagB",
+          "C": "cd",
+          "D": "da"
+        },
+        "pair": {
+          "blocked": true,
+          "epoch": [
+            "hide"
+          ]
+        },
+        "messages": [
+          "AC",
+          "AD",
+          "BC",
+          "BD",
+          "CD"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "grant"
+          ]
+        },
+        "concerns": {
+          "D": 1
+        }
+      }
+    },
+    {
+      "name": "report-withdrawn",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "C",
+        "D",
+        "grant",
+        "againBA",
+        "bc",
+        "cb",
+        "cd",
+        "dc",
+        "flagB",
+        "flagD",
+        "ad",
+        "da",
+        "clearD"
+      ],
+      "expect": {
+        "tip": "L6-_0ff3nVmjtvWfk2NciMktwhGYvv_OOkxvSQvwU3A",
+        "heads": {
+          "A": "ad",
+          "B": "flagB",
+          "C": "cd",
+          "D": "clearD"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ],
+          "pending": [
+            "againBA"
+          ]
+        },
+        "messages": [
+          "AB",
+          "AC",
+          "AD",
+          "BC",
+          "BD",
+          "CD"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "grant"
+          ]
+        },
+        "concerns": {
+          "B": 1
+        }
+      }
+    },
+    {
+      "name": "missing-permission",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba"
+      ],
+      "refuse": "note",
+      "expect": {
+        "tip": "3HEP3FIWlU__ngpl35YNQCA_HW8ET1DADVXbHJqJu2c",
+        "heads": {
+          "A": "ab",
+          "B": "ba"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "refused": "note"
+      }
+    },
+    {
+      "name": "missing-checkpoint",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant"
+      ],
+      "refuse": "revoke",
+      "expect": {
+        "tip": "GtIZeM2A8F_-EeFXkOD93UfKJ_mRGU_G-j76gZ2wEXI",
+        "heads": {
+          "A": "grant",
+          "B": "ba"
+        },
+        "pair": {
+          "match": [
+            "ab",
+            "ba"
+          ]
+        },
+        "messages": [
+          "AB"
+        ],
+        "grants": {
+          "grant": [
+            "active",
+            "grant"
+          ]
+        },
+        "refused": "revoke"
+      }
+    },
+    {
+      "name": "missing-cut",
+      "replay": [
+        "A",
+        "B",
+        "ab",
+        "ba",
+        "grant",
+        "note",
+        "revoke",
+        "block",
+        "unblock"
+      ],
+      "refuse": "newAB",
+      "expect": {
+        "tip": "bf8FUfopnJ-ijfjfTVQkQmAQjaqyE3QtRXYHh6HluiY",
+        "heads": {
+          "A": "unblock",
+          "B": "ba"
+        },
+        "pair": {
+          "epoch": [
+            "unblock"
+          ]
+        },
+        "messages": [],
+        "grants": {
+          "grant": [
+            "revoked",
+            "note"
+          ]
+        },
+        "refused": "newAB"
+      }
+    }
+  ]
+}

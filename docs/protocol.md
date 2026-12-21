@@ -73,6 +73,29 @@ Fields below are required unless marked optional. Text lengths count UTF-16 code
 
 Social records are a reference application vocabulary. A graph-only client must still verify, advance and retain author heads for all event types. A signed extension namespace does not authenticate a publisher as an official representative of a domain.
 
+### Signed replay cases
+
+[replay.json](replay.json) is a portable test fixture, **llap-replay/1**. It contains synthetic public data. Keep each case isolated from other cases and from any real profile. Several records intentionally represent different choices by copies of the same key.
+
+* `records` maps short names to `{id,wire}`. Compute each ID and verify each signature from the wire alone. Only the wire is a protocol record. The names A, B, C and D identify the four initial profiles and stand for their respective authors below.
+* Start each case with an empty log. Replay each named wire in the given order as a historical record. The list can repeat a record. Extend the local checkpoint only on its first insertion. Use the fixture's `now` in milliseconds for the display window. If the case includes `refuse`, try that additional record. Its dependencies are missing. Reject it without changing the view or checkpoint.
+* Compare the result to `expect`. This projection is specific to these examples. Represent references to records by their short names. Omit optional fields for empty sets, empty maps and false flags. Sort arrays by ASCII name except where specified below.
+
+| Field | Meaning |
+| --- | --- |
+| tip | Local log checkpoint as defined under [transport](#transport), including archived and withdrawn records |
+| heads | Last primary record name by profile, excluding frozen profiles |
+| pair | Current A–B link, or an empty object. Optional `match` and `pending` are lists of event names in A then B order, skipping missing halves. `renewed` means a second pair completed in this epoch. `blocked` includes profile suspension. Sort `epoch` by actual event ID before substituting names |
+| messages | Eligible unordered pairs of profiles for a new direct message, smaller name first, such as AB. Always include this list, even when empty |
+| grants | Each device grant on an unfrozen primary stream maps to its state (`active`, `conflict` or `revoked`) and current device head in that order. The head can be the grant itself |
+| frozen | Profiles suspended after a primary conflict |
+| archived | Signed primary conflicts and historical records that had already lost their context on arrival |
+| withdrawn | Device records outside the accepted prefix, including those on an archived grant |
+| concerns | A's visible reporters about C, mapped to their individual weights. Include zero when A needs C to reach the reporter. Omit unreachable reporters and withdrawn reports |
+| refused | The name of the rejected extra record, present only if `refuse` was supplied and rejected |
+
+For a test runner, the input object has the same `format` and `now`, with each entry in `records` replaced by its wire and each case's `expect` removed. Return one JSON object with `ids` mapping record names to computed event IDs and `cases` mapping case names to the observed projections. Object property order is insignificant in these results. The wire still uses canonical JSON for signing and hashing.
+
 ## Additional signing devices
 
 Version 1 keeps the profile signing key as the only authority for editing the profile, cutting links, blocking, account-control proofs and administering devices. Add each extra device with its own fresh Ed25519 signing key and X25519 message key. Never copy the primary private keys for enrollment. Only a v1 record can carry a device control body.
