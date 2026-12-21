@@ -33,6 +33,10 @@ PORT=3021 DB=data/second.sqlite PEERS=http://127.0.0.1:3020 node protocol/relay.
 
 Every 15 seconds the second relay pulls signed history from the first. Set a comma-separated list of base URLs to pull from multiple peers. Configure both directions for two-way sharing. Only configure operators you trust with bandwidth, hosting and availability. Start with one writable source. A fork freezes that signing identity. There is no automatic peer discovery, global consensus or guaranteed global revocation.
 
+The reference repeater remembers each configured source’s exact history order across restarts. SQLite stores the source checkpoint and an ordered list of references to existing log entries. It uses a digest of the normalized base URL as an index, which can still be recognizable if the URL is known. Keep the database private. Use base addresses without passwords, query strings or fragments. A changed prefix pauses that source. Check with the operator before trusting a replacement. Other sources can continue. The first pull after upgrading a database without source checkpoints starts at zero.
+
+In addition to public event counts, `stats()` reports successful `pulls`, `failedPulls`, `activePulls` and the number of new events `imported` since start. A repeated or already-known record occupies its position in each source history and adds no second row to the main log.
+
 ## Read a network from another app
 
 Copy the version of the browser modules you reviewed into your own site. Import them from a module script. The checks use the built-in Web Crypto API. There are no external imports in the browser code. In 302.social, Settings → Copy public profile key gives you a starting key.

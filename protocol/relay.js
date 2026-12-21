@@ -8,6 +8,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Network, wireOf, sync, HistoryConflict } from './network.js'
 import { parseJson, maxWireBytes } from './codec.js'
+import { sourceAddress, sourceStore } from './sources.js'
 
 export async function relay(file) {
   const db = new DatabaseSync(file)
@@ -15,7 +16,9 @@ export async function relay(file) {
     'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS log(n INTEGER PRIMARY KEY,id TEXT UNIQUE,wire TEXT NOT NULL)',
   )
   const net = new Network()
+  let sources
   try {
+    sources = sourceStore(db, net)
     for (const row of db.prepare('SELECT n,id,wire FROM log ORDER BY n').iterate()) {
       if (row.n !== net.events.size + 1) throw Error('Missing history position.')
       const e = await net.replay(parseJson(String(row.wire)))
@@ -32,6 +35,9 @@ export async function relay(file) {
   const buckets = new Map()
   let submitted = 0,
     rejected = 0,
+    pulls = 0,
+    failedPulls = 0,
+    imported = 0,
     inFlight = 0
   const startedAt = Date.now()
   function stats() {
@@ -42,6 +48,10 @@ export async function relay(file) {
       subscribers: listeners.size,
       submitted,
       rejected,
+      pulls,
+      failedPulls,
+      imported,
+      activePulls: flight.size,
       inFlight,
       residentBytes: process.memoryUsage.rss(),
     }
@@ -188,38 +198,69 @@ export async function relay(file) {
   }
   // Configured peers only. Never follow arbitrary URLs supplied by an event.
   const peers = new Map()
-  async function pull(base) {
-    const peer = peers.get(base) ?? { cursor: 0, view: new Network() }
+  const flight = new Map()
+  async function pull(address) {
+    const base = sourceAddress(address)
+    if (flight.has(base)) return flight.get(base)
+    const job = readPeer(base)
+    flight.set(base, job)
+    try {
+      await job
+      pulls++
+    } catch (error) {
+      failedPulls++
+      throw error
+    } finally {
+      flight.delete(base)
+    }
+  }
+  async function readPeer(base) {
+    const peer = peers.get(base) ?? (await sources.restore(base))
     const batch = []
     const source = peer.view.copy()
-    const cursor = await sync(source, base, peer.cursor, (w) => batch.push(w))
+    await sync(source, base, peer.view.events.size, (w) => batch.push(w))
+    if (!batch.length) {
+      remember(base, peer)
+      return
+    }
     const original = net.tip
     const staged = net.copy()
     const records = []
+    const ids = []
     for (const w of batch) {
       const prior = staged.events.size
       const e = await staged.replay(w)
+      ids.push(e.id)
       if (staged.events.size > prior) records.push(e)
     }
-    if (records.length) {
-      if (original !== net.tip)
-        throw new HistoryConflict('Local log advanced while syncing. Retry the transfer.')
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        let position = net.events.size
-        for (const e of records) {
-          if (add.run(++position, e.id, JSON.stringify(wireOf(e))).changes !== 1)
-            throw new Error('Could not save a peer record.')
-        }
-        db.exec('COMMIT')
-      } catch (error) {
-        if (db.isTransaction) db.exec('ROLLBACK')
-        throw error
+    if (original !== net.tip)
+      throw new HistoryConflict('Local log advanced while syncing. Retry the transfer.')
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      let position = net.events.size
+      for (const e of records) {
+        if (add.run(++position, e.id, JSON.stringify(wireOf(e))).changes !== 1)
+          throw new Error('Could not save a peer record.')
       }
+      // Remember duplicates too. A different repeater may have supplied
+      // them first, but they still occupy a position in this source.
+      sources.advance(peer, source, ids)
+      db.exec('COMMIT')
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK')
+      throw error
+    }
+    if (records.length) {
       net.replace(staged)
+      imported += records.length
       notice()
     }
-    peers.set(base, { cursor, view: source })
+    remember(base, { key: peer.key, view: source })
+  }
+  function remember(base, peer) {
+    peers.delete(base)
+    if (peers.size >= 8) peers.delete(peers.keys().next().value)
+    peers.set(base, peer)
   }
   return {
     app,
