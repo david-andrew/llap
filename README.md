@@ -91,6 +91,26 @@ node examples/check.js http://127.0.0.1:3020 YOUR_ROOT_PUBLIC_KEY https://exampl
 
 Paste the request into 302.social under Settings → Verify for another app. Paste the response back into the original terminal. Only use requests you initiated. A malicious party can claim any origin in a pasted request. This is a demonstration of account control and graph lookup and is unsuitable as a phishing-resistant sign-in flow.
 
+## Shared tools
+
+Use [a signed list](docs/protocol.md#shared-lists) for a signup sheet, equipment exchange or directory. People can open the same list from different apps. No remote code loads when a list arrives. This example assumes an existing graph and a local identity with a profile.
+
+```js
+import { tools, toolbox, entryFor } from './protocol/tools.js'
+const publish = async body => net.ingest(await net.make(me, body), true)
+const list = await publish(tools.event({
+  type: 'list', title: 'Bike clinic', purpose: 'What can you bring?',
+  fields: [{label: 'Tool', options: []}, {label: 'Shift', options: ['Early', 'Late']}]
+}))
+const read = () => toolbox(net, me.id)
+await publish(entryFor(read(), list.id, ['Pump', 'Early']))
+console.log(read().lists.get(list.id).entries.get(me.id).value.answers)
+await publish(entryFor(read(), list.id, null)) // withdraw
+await publish(tools.event({type: 'close', tool: list.id}))
+```
+
+This adds local signed events. Exchange updates with another replica to share them. List content and individual entries are public, including past edits. Never collect private information this way.
+
 ## Extend it
 
 `./protocol/extensions.js` supplies a small interface. Register a parser locally and publish a signed event. Applications choose which namespaces they read. The poll extension in 302.social uses this same interface.

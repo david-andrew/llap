@@ -196,6 +196,22 @@ Language uses a [BCP 47](https://www.w3.org/International/articles/language-tags
 
 Each criterion is a consensus axis naming one version ID. People can suggest new criteria, argue about them and assess each one separately. There is no fixed list or universal translation score. If showing credit, count distinct original and language pairs with at least one current thanks from another visible profile for one of that translator's active versions. Credit does not unlock any privilege or increase a reviewer's weight.
 
+## Shared lists
+
+The optional `llap.tools.v1` namespace carries small tools such as a lending list. Use the following closed JSON shapes inside signed `app` data (at most 4,096 UTF-16 code units). Treat strings as text only. A definition cannot supply markup, code, destinations or permission to read other data. A reader chooses whether to use or pin a list. Never ask for secrets or automatically submit anything.
+
+| Type | Other fields |
+| --- | --- |
+| list | title, purpose, fields |
+| entry | tool, answers, revision |
+| close | tool |
+
+Text is nonempty, well-formed, unchanged by ECMAScript trim, with no U+0000–001F, U+007F, U+202A–202E or U+2066–2069. Title and purpose have limits of 60 and 240 UTF-16 units respectively. Fields is an ordered array of 1–6 objects containing exactly label (up to 48 units) and options. Labels are distinct. Options is an empty array for a short text field or an array of 2–8 distinct strings of at most 32 units each. Compare exact strings without case folding or normalization.
+
+Tool always names the signed list event ID. Fields are immutable. Reusing a template creates an independent list with no inherited entries. Answers is an array containing one string per field in order, up to 240 units each, matching a listed option exactly where present. Null withdraws the entire entry. Revision is a positive safe integer. Start at 1 and increment the latest revision per profile and list, including withdrawals.
+
+Consider only active events from reachable authors. Resolve definitions before entries regardless of receipt order. Omit invalid shapes, missing definitions, entries whose author and creator block one another and lists closed by their creator. Other people cannot close a list. Take the greatest valid revision per profile and list. On a tie prefer a withdrawal, then the greater ASCII event ID. Apply personal filters after revision selection so a hidden entry cannot revive its predecessor. Allow someone to issue a withdrawal referencing their own prior contribution even if the list becomes unavailable. Closing or withdrawing changes current views only. A public replica can retain all history.
+
 ## Message protection
 
 ### Current messages and letters
