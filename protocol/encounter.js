@@ -86,9 +86,48 @@ export function invitationText(ticket) {
   if (!checked.has(ticket) || !alive(ticket)) throw expired()
   return invitationPrefix + encode(utf(canon(ticket)))
 }
+const unreadable = () => Error('Use a one-scan invitation from the other screen.')
+function browserAddress(address) {
+  if (
+    typeof address !== 'string' ||
+    address.length > 384 ||
+    !/^https?:\/\//.test(address) ||
+    /[\x00-\x20\x7f\\?#]/.test(address)
+  )
+    throw unreadable()
+  let url
+  try {
+    url = new URL(address)
+  } catch {
+    throw unreadable()
+  }
+  const loopback =
+    url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (
+    (!loopback && url.protocol !== 'https:') ||
+    url.username ||
+    url.password ||
+    url.href.length > 384
+  )
+    throw unreadable()
+  return url.href
+}
+
+// Use a fixed, locally configured application URL. The fragment carries the
+// self-contained ticket. A scanner never fetches or trusts the wrapper URL.
+export function invitationLink(ticket, address) {
+  const link = browserAddress(address) + '#' + invitationText(ticket)
+  if (link.length > 2048) throw Error('Use a shorter app address or plain invitation text.')
+  return link
+}
 export function readInvitation(text) {
-  if (typeof text !== 'string' || !text.startsWith(invitationPrefix) || text.length > 2048)
-    throw Error('Use a one-scan invitation from the other screen.')
+  if (typeof text !== 'string' || text.length > 2048) throw unreadable()
+  if (!text.startsWith(invitationPrefix)) {
+    const hash = text.indexOf('#')
+    if (hash < 1 || !text.startsWith(invitationPrefix, hash + 1)) throw unreadable()
+    browserAddress(text.slice(0, hash))
+    text = text.slice(hash + 1)
+  }
   return verifyInvitation(parseJson(decode(text.slice(invitationPrefix.length)), 1400))
 }
 

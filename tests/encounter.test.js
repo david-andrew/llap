@@ -10,6 +10,7 @@ import { freshNonce, permitted, handshake } from '../protocol/live.js'
 import {
   invitation,
   invitationText,
+  invitationLink,
   invitationPrefix,
   readInvitation,
   encounterHandshake,
@@ -75,6 +76,41 @@ async function link(a, b) {
     assert.ok(p.net.canMessage(a.me.id, b.me.id))
   }
 }
+test('a phone-camera link contains only the signed invitation in its fragment', async () => {
+  const a = await person('梅 · 芽')
+  const raw = invitationText(a.ticket)
+  for (const app of [
+    'https://example.org',
+    'https://example.net/app/',
+    'http://127.0.0.1:3020/',
+    'http://[::1]/',
+  ]) {
+    const link = invitationLink(a.ticket, app)
+    assert.equal(link, new URL(app).href + '#' + raw)
+    assert.deepEqual(await readInvitation(link), await readInvitation(raw))
+    assert.equal(new URL(link).search, '')
+    assert.ok(link.length <= 2048)
+  }
+  for (const address of [
+    'https://example.org/?q=a',
+    'https://example.org/#two',
+    'https://name@example.org/',
+    'http://example.org/',
+    'file:///',
+    'https://',
+    '../app',
+    'https://example.org/' + 'x'.repeat(385),
+  ]) {
+    assert.throws(() => invitationLink(a.ticket, address))
+    await assert.rejects(async () => readInvitation(address + '#' + raw))
+  }
+  for (const value of [
+    'https://example.org/' + raw,
+    'https://example.org/#' + raw + '#',
+    'https://example.org/#' + raw.repeat(9),
+  ])
+    await assert.rejects(async () => readInvitation(value))
+})
 test('one scan, matching session words and independent approval precede both public exchanges', async () => {
   const a = await person('Ari'),
     b = await person('Kai')
