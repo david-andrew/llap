@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Run on the fixed public fixtures only. IDs here are computed from
+# wire objects without reading the expected IDs and projections.
+from p"lib/integer_json.dewy" import (IntegerJson parse_integer_json json_field read_json_string quote_json)
+from p"lib/sha256.dewy" import sha256
+from p"lib/encoding.dewy" import base64url
+from p"record.dewy" import (record_bytes log_checkpoint)
+
+$include_bytes(p"../docs/vectors.json") as early_data
+$include_bytes(p"../docs/replay.json") as replay_data
+
+let _field = (object:IntegerJson name:string):>IntegerJson => parse_integer_json(json_field(object name))
+let _text = (token:string):>string => {
+    match read_json_string(token) {
+        value:string => return value
+        <none> => return ""
+    }
+}
+
+let _record = (wire:string):>string => {
+    let record = record_bytes(wire)
+    $runtime_assert record.id.length =? 43
+    let payload = base64url(sha256(record.payload as array<uint8>))
+    printl"record {record.id} {record.signer} {record.signature} {payload}"
+    return record.id
+}
+
+let _lookup = (keys:array<string> ids:array<string> name:string):>string => {
+    let i:int64 = 0
+    loop i <? keys.length and i <? ids.length {
+        if keys[i] =? name return ids[i]
+        i += 1
+    }
+    return ""
+}
+
+let _fixture = (data:array<uint8>):>IntegerJson => {
+    match data as string | none {
+        text:string => return parse_integer_json(text)
+        <none> => return parse_integer_json("")
+    }
+}
+
+let _check_encoding = ():>void => {
+    # A few difficult orderings, every ASCII control, multibyte UTF-8
+    # and JSON spellings for both halves of a surrogate pair.
+    loop i in [0..256) {
+        let key = quote_json("k{chr(i)}")
+        let value = quote_json("{chr(i)}{chr(0x10000 + i)}")
+        let pair = r'"\ud83d\udd96"'
+        let body = '\{"{chr(0xE000)}":-1,{key}:[{value},null,false],{pair}:{i}\}'
+        let record = parse_integer_json(body)
+        $runtime_assert record.canonical.length >? 0
+        printl"json {base64url(record.canonical as array<uint8>)}"
+    }
+    let pieces:array<string> = []
+    loop i in [0..400) {
+        let row:array<string> = []
+        loop j in [0..1000) { row.push("x") }
+        pieces.push(row.join(""))
+    }
+    let large = pieces.join("")
+    let canonical = parse_integer_json(quote_json(large)).canonical
+    $runtime_assert canonical.length =? 400002
+    printl"large {base64url(sha256(canonical as array<uint8>))}"
+}
+
+let record_vectors = ():>void => {
+    _check_encoding()
+    let early = _field(_fixture(early_data) "events")
+    $runtime_assert early.values.length =? 4
+    loop wire in early.values { let id = _record(wire) }
+    let fixture = _fixture(replay_data)
+    let records = _field(fixture "records")
+    $runtime_assert records.values.length =? 28
+    let ids:array<string> = []
+    loop token in records.values {
+        let wire = json_field(parse_integer_json(token) "wire")
+        ids.push(_record(wire))
+    }
+    let cases = _field(fixture "cases")
+    $runtime_assert cases.values.length =? 25
+    loop token in cases.values {
+        let item = parse_integer_json(token)
+        let name = _text(json_field(item "name"))
+        let order = _field(item "replay")
+        let seen:array<string> = []
+        let tip:string = ""
+        loop step in order.values {
+            let key = _text(step)
+            let id = _lookup(records.keys ids key)
+            $runtime_assert id.length =? 43
+            let duplicate = false
+            loop old in seen { if old =? id { duplicate = true } }
+            if not duplicate {
+                if seen.length =? 0 { tip = log_checkpoint(none id) }
+                else { tip = log_checkpoint(tip id) }
+                $runtime_assert tip.length =? 43
+                seen.push(id)
+            }
+        }
+        printl"tip {name} {tip}"
+    }
+}

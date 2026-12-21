@@ -3,7 +3,9 @@
 # License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 from p"lib/sha256.dewy" import sha256
-from p"lib/encoding.dewy" import (hex_bytes unpack_unsigned is_base64url decimal)
+from p"lib/encoding.dewy" import (base64url hex_bytes unpack_unsigned is_base64url decimal)
+from p"lib/integer_json.dewy" import (parse_integer_json quote_json read_json_string json_field)
+from p"record.dewy" import (record_bytes log_checkpoint)
 from p"links.dewy" import (Half link_state)
 from p"meeting_vectors.dewy" import check_meetings
 from p"comparison.dewy" import (profile_words meeting_words fingerprint display_words device_words)
@@ -244,4 +246,61 @@ fresh_connections = () => {
     $expect not evaluate_connection(graph 0 3 0 90 now).valid
     $expect not evaluate_connection(graph 0 3 1 3651 now).valid
     $expect not evaluate_connection(graph 0 3 1 90 (-1)).valid
+}
+
+$test
+simple_objects = () => {
+    let object = parse_integer_json(r' { "c" : null, "a" : true, "b" : [-2, false, "x"] } ')
+    $expect object.canonical =? r'{"a":true,"b":[-2,false,"x"],"c":null}'
+    $expect json_field(object "c") =? "null"
+    $expect json_field(object "b") =? r'[-2,false,"x"]'
+    $expect json_field(object "d") =? ""
+}
+
+$test
+integer_json_strings = () => {
+    let test = r'"\u0000\u0008\u0009\u000a\u000C\u000d\u001F\"\\\/\ud83d\udd96"'
+    let canonical = r'"\u0000\b\t\n\f\r\u001f\"\\/🖖"'
+    $expect parse_integer_json(test).canonical =? canonical
+    match read_json_string(test) {
+        text:string => { $expect quote_json(text) =? canonical }
+        <none> => { $expect false }
+    }
+    let sorted = r'{"\ue000":0,"\uD83D\uDD96":1,"\ud7ff":2,"":3}'
+    let want = '\{"":3,"{chr(0xD7FF)}":2,"🖖":1,"{chr(0xE000)}":0\}'
+    $expect parse_integer_json(sorted).canonical =? want
+    $expect parse_integer_json(r'{"s":"a\u0308"}').canonical not =? r'{"s":"ä"}'
+    $expect read_json_string(r'""x') is? none
+}
+
+$test
+integer_json_rejects_ambiguity = () => {
+    loop bad in [
+        "" " " "01" "-0" "-1.0" "2e2" "-" "1 2" "1!" "falsee" "NAN" "+3"
+        "9007199254740992" "-9007199254740992" "999999999999999999999"
+        r'{"x":0,"x":1}' r'{"\u0078":0,"x":1}' r'{"b":{"x":1,"x":2}}'
+        r'{"a":true,}' r'{1:2}' "[1,]" "[,1]" r'{"a":1 "b":2}' r'{"a" 2}'
+        r'"\uD800"' r'"\uDC00"' r'"\uD800\u0000"' r'"\u00"' r'"\x20"' r'"\' r'"\0"'
+        "[[[[[[[[[[[[[]]]]]]]]]]]]]" '"a\nb"' "null[]" "nul" "fals" "tru"
+    ] { $expect parse_integer_json(bad).canonical =? "" }
+    loop good in ["9007199254740991" "-9007199254740991" "-1" "0" "true" "false" "null" "[]" r'{}' r'""' "[[[[[[[[[[[[]]]]]]]]]]]]"] {
+        $expect parse_integer_json(good).canonical =? good
+    }
+}
+
+$test
+base64url_bytes = () => {
+    $expect base64url([0 1 2 3 4 5 6 7 8 9 255 252]) =? "AAECAwQFBgcICf_8"
+    $expect base64url([]) =? ""
+    $expect base64url([102]) =? "Zg"
+    $expect base64url([102 111]) =? "Zm8"
+    $expect base64url([102 111 111]) =? "Zm9v"
+    $expect base64url([251 255 255]) =? "-___"
+}
+
+$test
+unusable_record_inputs = () => {
+    $expect record_bytes(r'{}').id =? ""
+    $expect log_checkpoint(none "x") =? ""
+    $expect log_checkpoint("" "1Og1snIAWYYiSBR09Tm4kpmOLFvt3Br8c7BUaKUhb9o") =? ""
 }

@@ -1,6 +1,6 @@
 # 🖖 LLAP in Dewy
 
-This is a standalone reader for small, already verified graphs and a way to reproduce LLAP’s public comparison words. The code is pure Dewy. It uses no foreign libraries or package manager. Signing, replay, device authority and network transport still belong to the [JavaScript implementation](../protocol/). Never give a raw list of claimed links the same weight as a verified graph.
+This is a standalone reader for small, already verified graphs. It can reproduce LLAP’s public comparison words, canonical record bytes, event IDs and log checkpoints. The code is pure Dewy. It uses no foreign libraries or package manager. Signing, replay, device authority and network transport still belong to the [JavaScript implementation](../protocol/). Never give a raw list of claimed links the same weight as a verified graph.
 
 ## Run
 
@@ -12,6 +12,19 @@ dewy dewy/vectors.dewy
 ```
 
 The first command checks the shared English dictionary, the published example, encoding boundaries, SHA-256 test vectors, path selection and independent report weights. The second prints deterministic test cases. To compare those cases to a separate implementation, run `node dewy/interop.mjs` on Node 24.12 or newer with `dewy` in PATH. This optional test harness launches the complete Dewy executable and compares its output. No JavaScript runs inside the reader.
+
+## Reproduce a record
+
+```dewy
+from p"record.dewy" import (record_bytes log_checkpoint)
+let record = record_bytes(wire)
+if record.id =? "" return false
+let first_checkpoint = log_checkpoint(none record.id)
+```
+
+The example computes the first checkpoint of a log in which the application has accepted this record. For later insertions pass the previous checkpoint as the first argument. An empty string from either function signals an error. Do not append an exact duplicate twice.
+
+For a v1 or v2 record, `record_bytes` checks the outer shape and returns the event ID, signer, signature and exact signing input in `payload` as a UTF-8 string. **It does not verify signatures.** A known ID alone cannot establish that the signer, body or grant is valid. Applying the record also requires body validation, history checks and a current local policy. The [public cases](../docs/replay.json) let another reader compare results without trusting a server. [record_vectors.dewy](record_vectors.dewy) reads both sets of public records directly and checks the bytes used for each signature, then reconstructs the checkpoints in case order.
 
 ## Compare two keys
 
@@ -101,7 +114,8 @@ Read `valid`, then `allowed` and `reason`. Missing distances are −1. Reasons m
 * [graph.dewy](lib/graph.dewy) builds undirected graphs, labels connected components, skips excluded vertices during breadth-first search and reconstructs individual routes.
 * [flow.dewy](lib/flow.dewy) computes a bounded maximum integer flow with a separate residual edge for each input arc. `max_flow(size arcs source sink limit)` returns the flow per arc in input order and, for exact results, the source side of a minimum cut. The test harness enumerates every cut in 96 small directed multigraphs and checks capacity and conservation.
 * [paths.dewy](lib/paths.dewy) combines the graph and flow modules to find vertex-disjoint paths from a single source to different targets with exclusions. It traces the final flow after any rerouting.
-* [encoding.dewy](lib/encoding.dewy) provides checked unsigned decimal parsing into a signed 64-bit integer, unsigned bit unpacking, hex rendering, bytewise ordering and unpadded base64url validation.
+* [encoding.dewy](lib/encoding.dewy) provides checked unsigned decimal parsing into a signed 64-bit integer, unsigned bit unpacking, hex rendering, bytewise ordering and unpadded base64url encoding and validation.
+* [integer_json.dewy](lib/integer_json.dewy) reads bounded JSON with exact integers from −9,007,199,254,740,991 through 9,007,199,254,740,991. It rejects negative zero, fractional and exponential notation, duplicate keys and unpaired surrogates. `parse_integer_json(text)` returns canonical JSON with UTF-16 key order, decoded keys and the canonical values of immediate children. An empty canonical string signals failure. `json_field` returns the canonical token or an empty string for a missing member. `read_json_string` accepts one quoted token and returns its text or `none`. `quote_json` escapes a string without normalization. The reader allows 512,000 input bytes, 12 container levels, 64 keys per object and 4,096 entries per array. A port that accepts more number spellings must still produce exactly the same canonical integers.
 * [sha256.dewy](lib/sha256.dewy) hashes a complete array of public bytes according to [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final). Checks include the [NIST digest examples](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf). This experimental code has had no independent review. Keep secret-key operations in established implementations.
 
 The library modules can be used independently of LLAP under [MPL 2.0](../LICENSE).

@@ -1,0 +1,281 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Canonical JSON for data with safe integers. Refuse fractional or
+# exponential notation, -0, duplicate names and unpaired surrogates.
+# A failed parse always returns an empty canonical string. A valid JSON
+# string (even an empty string) includes its two quotes.
+let IntegerJson:type = [canonical:string keys:array<string> values:array<string>]
+let _bad = ():>IntegerJson => [canonical="" keys=[] values=[]]
+let _atom = (token:string):>IntegerJson => [canonical=token keys=[] values=[]]
+
+let _at = (data:array<uint8> i:int64):>int64 => {
+    if i >=? 0 and i <? data.length return data[i] as int64
+    return -1
+}
+
+let _space = (data:array<uint8> @i:int64):>void => {
+    loop i <? data.length {
+        let c = _at(data i)
+        if c not =? 32 and c not =? 10 and c not =? 13 and c not =? 9 { break }
+        i += 1
+    }
+}
+
+let _hex4 = (data:array<uint8> @i:int64):>int64 => {
+    let value:int64 = 0
+    loop j in [0..4) {
+        let c = _at(data i)
+        i += 1
+        value = value * 16
+        if c >=? 48 and c <=? 57 { value += c - 48 }
+        else if c >=? 65 and c <=? 70 { value += c - 55 }
+        else if c >=? 97 and c <=? 102 { value += c - 87 }
+        else return -1
+    }
+    return value
+}
+
+let _escape = (data:array<uint8> @i:int64):>int64 => {
+    let c = _at(data i)
+    i += 1
+    if c =? 34 or c =? 92 or c =? 47 return c
+    if c =? 98 return 8
+    if c =? 102 return 12
+    if c =? 110 return 10
+    if c =? 114 return 13
+    if c =? 116 return 9
+    if c not =? 117 return -1
+    let first = _hex4(data @i)
+    if first <? 0xD800 or first >? 0xDFFF return first
+    if first >=? 0xDC00 or _at(data i) not =? 92 or _at(data (i + 1)) not =? 117 return -1
+    i += 2
+    let second = _hex4(data @i)
+    if second <? 0xDC00 or second >? 0xDFFF return -1
+    return 0x10000 + (first - 0xD800) * 1024 + (second - 0xDC00)
+}
+
+let _string = (data:array<uint8> @i:int64):>string|none => {
+    if _at(data i) not =? 34 return none
+    i += 1
+    let out:array<uint8> = []
+    loop i >=? 0 and i <? data.length {
+        let c = data[i]
+        i += 1
+        if c =? 34 return out as string | none
+        if c <? 32 return none
+        if c =? 92 {
+            let code = _escape(data @i)
+            if code >=? 0 and code <? 0x110000 {
+                let bytes = chr(code) as array<uint8>
+                loop octet in bytes { out.push(octet) }
+            } else return none
+        } else { out.push(c) }
+    }
+    return none
+}
+
+let read_json_string = (token:string):>string|none => {
+    let data = token as array<uint8>
+    let i:int64 = 0
+    let value = _string(data @i)
+    if i not =? data.length return none
+    return value
+}
+
+let _hex = (n:int64):>uint8 => {
+    if n <? 10 return (48 + n) transmute uint8
+    return (87 + n) transmute uint8
+}
+
+let quote_json = (text:string):>string => {
+    let bytes = text as array<uint8>
+    let out:array<uint8> = [34]
+    loop octet in bytes {
+        let c = octet as int64
+        if c =? 34 or c =? 92 { out.push(92) out.push(octet) }
+        else if c >=? 32 { out.push(octet) }
+        else {
+            out.push(92)
+            if c =? 8 { out.push(98) }
+            else if c =? 9 { out.push(116) }
+            else if c =? 10 { out.push(110) }
+            else if c =? 12 { out.push(102) }
+            else if c =? 13 { out.push(114) }
+            else {
+                out.push(117) out.push(48) out.push(48)
+                out.push(_hex(c // 16)) out.push(_hex(c % 16))
+            }
+        }
+    }
+    out.push(34)
+    match out as string | none {
+        value:string => return value
+        <none> => return ""
+    }
+}
+
+# A valid UTF-8 byte comparison has scalar order. UTF-16 orders the
+# supplementary range before U+E000..U+FFFF, whose lead bytes are EE/EF.
+let _rank = (b:uint8):>int64 => {
+    let c = b as int64
+    if c =? 238 or c =? 239 return c + 8
+    return c
+}
+let utf16_before = (a:string b:string):>bool => {
+    let left = a as array<uint8>
+    let right = b as array<uint8>
+    let i:int64 = 0
+    loop i <? left.length and i <? right.length {
+        if left[i] not =? right[i] return _rank(left[i]) <? _rank(right[i])
+        i += 1
+    }
+    return left.length <? right.length
+}
+
+let _integer = (data:array<uint8> @i:int64):>IntegerJson => {
+    let negative = _at(data i) =? 45
+    if negative { i += 1 }
+    if _at(data i) =? 48 {
+        if negative return _bad()
+        i += 1
+        return _atom("0")
+    }
+    let value:int64 = 0
+    loop i <? data.length {
+        let c = _at(data i)
+        if c <? 48 or c >? 57 { break }
+        value = value * 10 + (c - 48)
+        if value >? 9007199254740991 return _bad()
+        i += 1
+    }
+    if value =? 0 return _bad()
+    if negative return _atom("-{value}")
+    return _atom("{value}")
+}
+
+let _literal = (data:array<uint8> @i:int64 text:string):>IntegerJson => {
+    let bytes = text as array<uint8>
+    loop b in bytes {
+        if _at(data i) not =? (b as int64) return _bad()
+        i += 1
+    }
+    return _atom(text)
+}
+
+let _assemble = (object:bool keys:array<string> values:array<string>):>IntegerJson => {
+    if not object {
+        let body = values.join(",")
+        return [canonical="[{body}]" keys=[] values=values]
+    }
+    let parts:array<string> = []
+    let i:int64 = 0
+    loop i <? keys.length and i <? values.length {
+        let key = quote_json(keys[i])
+        parts.push("{key}:{values[i]}")
+        i += 1
+    }
+    let body = parts.join(",")
+    return [canonical="\{{body}\}" keys=keys values=values]
+}
+
+# Keep the members of a small object in order as they arrive. A key is
+# compared after decoding, so "\u0061" and "a" are duplicates.
+let _insert = (@keys:array<string> @values:array<string> key:string token:string):>bool => {
+    if keys.length >=? 64 return false
+    let i = keys.length
+    keys.push(key)
+    values.push(token)
+    loop i >? 0 and i <? keys.length and i <? values.length {
+        let j = i - 1
+        if j >=? 0 and j <? keys.length and j <? values.length {
+            if keys[j] =? key return false
+            if not utf16_before(key keys[j]) { break }
+            keys[i] = keys[j]
+            values[i] = values[j]
+        }
+        i -= 1
+    }
+    if i >=? 0 and i <? keys.length and i <? values.length {
+        keys[i] = key
+        values[i] = token
+        return true
+    }
+    return false
+}
+
+let _value = (data:array<uint8> @i:int64 depth:int64):>IntegerJson => {
+    _space(data @i)
+    let c = _at(data i)
+    if c =? 110 return _literal(data @i "null")
+    if c =? 116 return _literal(data @i "true")
+    if c =? 102 return _literal(data @i "false")
+    if c =? 34 {
+        match _string(data @i) {
+            text:string => return _atom(quote_json(text))
+            <none> => return _bad()
+        }
+    }
+    if c not =? 91 and c not =? 123 return _integer(data @i)
+    if depth >=? 12 return _bad()
+    let object = c =? 123
+    let closing = c + 2
+    i += 1
+    _space(data @i)
+    let keys:array<string> = []
+    let values:array<string> = []
+    if _at(data i) =? closing {
+        i += 1
+        return _assemble(object keys values)
+    }
+    loop i <? data.length {
+        let key:string = ""
+        if object {
+            match _string(data @i) {
+                name:string => { key = name }
+                <none> => return _bad()
+            }
+            _space(data @i)
+            if _at(data i) not =? 58 return _bad()
+            i += 1
+        }
+        let value = _value(data @i (depth + 1))
+        if value.canonical =? "" return _bad()
+        if object {
+            if not _insert(@keys @values key value.canonical) return _bad()
+        } else {
+            if values.length >=? 4096 return _bad()
+            values.push(value.canonical)
+        }
+        _space(data @i)
+        let separator = _at(data i)
+        i += 1
+        if separator =? closing return _assemble(object keys values)
+        if separator not =? 44 return _bad()
+        _space(data @i)
+    }
+    return _bad()
+}
+
+# Return the canonical text together with immediate child tokens. Keys
+# are decoded. Array values stay in order. Only the four JSON whitespace
+# characters are permitted around a value.
+let parse_integer_json = (text:string):>IntegerJson => {
+    let bytes = text as array<uint8>
+    if bytes.length >? 512000 return _bad()
+    let i:int64 = 0
+    let root = _value(bytes @i 0)
+    _space(bytes @i)
+    if i not =? bytes.length return _bad()
+    return root
+}
+
+let json_field = (object:IntegerJson key:string):>string => {
+    let i:int64 = 0
+    loop i <? object.keys.length and i <? object.values.length {
+        if object.keys[i] =? key return object.values[i]
+        i += 1
+    }
+    return ""
+}

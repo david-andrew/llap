@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { Network } from '../protocol/network.js'
+import { verify, canon } from '../protocol/events.js'
 import { deviceFingerprint } from '../protocol/audience.js'
 import { circles } from '../protocol/reach.js'
 import { separatePaths } from '../protocol/review.js'
@@ -35,6 +36,34 @@ const check = (text) =>
     text,
     'Different results on line ' + row + ' (expected ' + text + ', got ' + output[row - 1] + ')',
   )
+for (let i = 0; i < 256; i++) {
+  const key = 'k' + String.fromCodePoint(i)
+  const text = String.fromCodePoint(i, i + 0x10000)
+  const canonical = canon({ '\uE000': -1, [key]: [text, null, false], '🖖': i })
+  check('json ' + Buffer.from(canonical).toString('base64url'))
+}
+check(
+  'large ' +
+    createHash('sha256')
+      .update(canon('x'.repeat(400000)))
+      .digest('base64url'),
+)
+const early = JSON.parse(await file('../docs/vectors.json'))
+const example = JSON.parse(await file('../docs/replay.json'))
+const wires = [
+  ...early.events,
+  ...Object.keys(example.records)
+    .sort()
+    .map((name) => example.records[name].wire),
+]
+for (const wire of wires) {
+  const { sig, ...unsigned } = wire
+  const { id } = await verify(wire)
+  const payload = 'llap.event.v' + wire.v + '\n' + canon(unsigned)
+  const digest = createHash('sha256').update(payload).digest('base64url')
+  check(['record', id, wire.device ?? wire.author, sig, digest].join(' '))
+}
+for (const { name, expect } of example.cases) check('tip ' + name + ' ' + expect.tip)
 for (const length of [0, 1, 2, 55, 56, 57, 63, 64, 65, 119, 120, 128, 129, 1000]) {
   const bytes = Uint8Array.from({ length }, (_, i) => (i * 173 + 29) % 256)
   check('sha ' + length + ' ' + createHash('sha256').update(bytes).digest('hex'))
@@ -53,7 +82,7 @@ assert.deepEqual(
 check('cut ' + list((await meetingFingerprint(a, b, [b])).positions))
 check('both ' + list((await meetingFingerprint(a, b, [a, b])).positions))
 const history = new Network()
-for (const e of JSON.parse(await file('../docs/vectors.json')).events) await history.replay(e)
+for (const e of early.events) await history.replay(e)
 const device = await deviceFingerprint(history, a, a)
 assert.deepEqual(device.positions, sample.device.positions)
 check('device ' + list(device.positions))
@@ -257,7 +286,11 @@ for (let initial = 1; initial <= 16; initial++) {
 }
 assert.equal(row, output.length)
 console.log(
-  'Dewy and JavaScript agree on 14 digests, 5 word comparisons, ' +
+  'Dewy and JavaScript agree on ' +
+    wires.length +
+    ' canonical records, ' +
+    example.cases.length +
+    ' log checkpoints, 14 digests, 5 word comparisons, ' +
     cases.length +
     ' meeting cases, 96 directed flows, ' +
     groups +

@@ -4,6 +4,7 @@
 
 # Standalone executable for cross-implementation checks. Only public fixtures.
 from p"lib/sha256.dewy" import sha256
+from p"record_vectors.dewy" import record_vectors
 from p"meeting_vectors.dewy" import check_meetings
 from p"lib/encoding.dewy" import hex_bytes
 from p"comparison.dewy" import (profile_words meeting_words device_words)
@@ -92,6 +93,7 @@ let _graph_case = (initial:int64):>void => {
 }
 
 let main = ():>void => {
+    record_vectors()
     loop length in [0 1 2 55 56 57 63 64 65 119 120 128 129 1000] {
         let bytes:array<uint8> = []
         loop i in [0..length) { bytes.push(((i * 173 + 29) % 256) transmute uint8) }

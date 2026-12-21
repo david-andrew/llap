@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
+
+# Canonical byte preparation for public records. This module does not
+# validate body rules, signatures, grants or history. Even a fabricated
+# record can have a perfectly well-defined ID.
+from p"lib/integer_json.dewy" import (IntegerJson parse_integer_json quote_json read_json_string json_field)
+from p"lib/encoding.dewy" import (base64url is_base64url decimal)
+from p"lib/sha256.dewy" import sha256
+from p"comparison.dewy" import valid_id
+
+let RecordBytes:type = [id:string signer:string signature:string payload:string]
+let _bad_record = ():>RecordBytes => [id="" signer="" signature="" payload=""]
+
+let _digest = (text:string):>string => base64url(sha256(text as array<uint8>))
+let _field_text = (object:IntegerJson name:string):>string => {
+    match read_json_string(json_field(object name)) {
+        value:string => return value
+        <none> => return ""
+    }
+}
+
+let record_bytes = (wire:string):>RecordBytes => {
+    let record = parse_integer_json(wire)
+    let version = json_field(record "v")
+    let author = _field_text(record "author")
+    let signer = author
+    let previous = json_field(record "prev")
+    if not valid_id(author) return _bad_record()
+    if previous not =? "null" and not valid_id(_field_text(record "prev")) return _bad_record()
+    if version =? "1" {
+        if record.keys.length not =? 6 return _bad_record()
+    } else if version =? "2" {
+        if record.keys.length not =? 8 or previous =? "null" return _bad_record()
+        signer = _field_text(record "device")
+        if not valid_id(signer) or not valid_id(_field_text(record "grant")) return _bad_record()
+    } else return _bad_record()
+    let time = decimal(json_field(record "time"))
+    if time <? 0 or time >? 9007199254740991 return _bad_record()
+    let body = json_field(record "body")
+    if body.length =? 0 or body[0] not =? "\{" return _bad_record()
+    let signature = _field_text(record "sig")
+    if signature.length not =? 86 or not is_base64url(signature) return _bad_record()
+    let parts:array<string> = []
+    let i:int64 = 0
+    loop i <? record.keys.length and i <? record.values.length {
+        let name = record.keys[i]
+        if name not =? "sig" {
+            let key = quote_json(name)
+            parts.push("{key}:{record.values[i]}")
+        }
+        i += 1
+    }
+    let fields = parts.join(",")
+    let payload = "llap.event.v{version}\n\{{fields}\}"
+    return [id=_digest(record.canonical) signer=signer signature=signature payload=payload]
+}
+
+# Supply none for the empty log. An empty string is always an error and
+# can never silently start a new prefix.
+let log_checkpoint = (prior:string|none event:string):>string => {
+    if not valid_id(event) return ""
+    let prefix:string = ""
+    match prior {
+        text:string => {
+            if not valid_id(text) return ""
+            prefix = text
+        }
+        <none> => { prefix = "" }
+    }
+    return _digest("llap.log.v1\n{prefix}\n{event}")
+}

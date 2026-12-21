@@ -77,3 +77,31 @@ let decimal = (text:string):>int64 => {
     }
     return value
 }
+
+# RFC 4648 base64url without padding, for arbitrary octets.
+let base64url = (input:array<uint8>):>string => {
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" as array<uint8>
+    let out:array<uint8> = []
+    let pending:int64 = 0
+    let bits:int64 = 0
+    loop octet in input {
+        pending = (pending << 8) or (octet as int64)
+        bits += 8
+        loop bits >=? 6 {
+            bits -= 6
+            let shift = bits transmute uint64
+            let digit = pending >> shift
+            if digit >=? 0 and digit <? table.length { out.push(table[digit]) }
+            pending = pending and ((1 << shift) - 1)
+        }
+    }
+    if bits >? 0 {
+        let shift = (6 - bits) transmute uint64
+        let digit = pending << shift
+        if digit >=? 0 and digit <? table.length { out.push(table[digit]) }
+    }
+    match out as string | none {
+        text:string => return text
+        <none> => return ""
+    }
+}
