@@ -257,6 +257,14 @@ Pin the chosen public key. A later edition from that key replaces the entire sel
 
 A relying service keeps a single-use request {v:1, origin, nonce, until} in its own session. Use a canonical HTTPS origin, 32 random bytes for nonce and a five-minute deadline. After explicit consent, sign `llap.membership.v1`, LF and canonical {request,id}. Return {request,id,sig} privately. The service checks the original request, expiration, signature and single-use state, then queries its own fresh graph from its chosen root. Never trust a claimant-supplied path. The copied origin string alone cannot establish who requested the signature.
 
+## Restoring a signing key
+
+A backup can be authentic and out of date. Keep the restored copy read-only while gathering recent signed history. A still-active device should receive its own grant for concurrent use. A copy of a backup shares the same signing chain and cannot serve as a second independent device.
+
+Compare the same profile key and device slot in two independently verified replicas. A primary head is the last v1 event in that chain. A secondary head starts at its grant and advances on its v2 chain. Treat a missing chain as unknown. Check for a suspended profile, revoked grant or device conflict first. Equal heads mean the copies agree for that key only. If the other head is an ancestor of the local one, the other copy is older. If the local head is its ancestor, the other copy is newer. Two distinct heads without a shared line of descent indicate a conflict. Wall clocks, log length and a matching display name cannot establish ancestry.
+
+Apply the normal verified merge, recheck authority and retain conflict evidence. Before resuming publication, confirm that no other copy of this signing key remains in use and that the last known actions are present. No peer can guarantee complete history. A compromised or missing primary key cannot be revoked by restoring its backup. Use a fresh profile and repeat in-person checks if the key is unsafe.
+
 ## Boundaries
 
 The append-only log is public. Membership, revocations, all historical profile versions, reports, interactions, timestamps and ciphertext are enumerable even across disconnected components. The network filter is an application policy. A custom client can read public posts directly. Anyone can model arbitrary bytes as data outside the DM feature. No protocol can force unrelated services to obey its rules.

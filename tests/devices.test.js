@@ -12,6 +12,8 @@ import {
   canSign,
   ownsKeys,
   devicesFor,
+  signingHead,
+  compareCopies,
   maxDevices,
 } from '../protocol/devices.js'
 import { pack, unpack, merge, transferText, readTransferText } from '../protocol/transfer.js'
@@ -41,6 +43,31 @@ async function setup() {
   return { net, root, peer, secondary, add }
 }
 const ids = (net) => [...net.activeEvents()].map((e) => e.id).sort()
+test('compare a backup and a peer by signing chain even across clock skew and unrelated records', async () => {
+  const { net, root, secondary, peer } = await setup()
+  const before = net.copy()
+  const owner = root.id,
+    grant = secondary.grant
+  const compare = (other, slot = owner) => compareCopies(net, other, owner, slot)
+  assert.equal(compare(new Network()), 'unknown')
+  assert.equal(compare(before, peer.id), 'unknown')
+  assert.equal(signingHead(before, owner, grant), grant)
+  await send(net, peer, post('Unrelated news'))
+  assert.equal(compare(before), 'same')
+  await send(net, secondary, post('From a phone'), 1)
+  assert.equal(compare(before), 'same')
+  assert.equal(compare(before, grant), 'older')
+  await send(before, root, post('From a laptop'), 2)
+  assert.equal(compare(before), 'newer')
+  await send(before, secondary, post('Separate draft'), 3)
+  assert.equal(compare(before, grant), 'conflict')
+  await send(net, root, post('A different laptop history'), 4)
+  assert.equal(compare(before), 'conflict')
+  const revoked = net.copy()
+  await send(revoked, root, revokeDevice(revoked, grant))
+  assert.equal(compare(revoked, grant), 'revoked')
+  assert.equal(compare(revoked), 'newer')
+})
 test('independent device chains let two offline devices write and exchange updates without a profile fork', async () => {
   const { net, root, secondary, add } = await setup()
   const third = await add()

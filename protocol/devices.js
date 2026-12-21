@@ -34,6 +34,31 @@ export function canSign(net, me) {
   if (!ownsKeys(net, me) || net.forks.has(me.id)) return false
   return !me.device || currentDevice(net, me.id, me.device, me.grant)
 }
+
+// For two independently verified replicas. This compares one signing chain
+// by ancestry, never by clock time, log size or relative order across keys.
+export function signingHead(net, owner, slot = owner) {
+  if (slot === owner) return net.heads.get(owner)
+  const device = net.devices.get(slot)
+  if (device?.owner === owner) return device.head
+}
+
+export function compareCopies(local, other, owner, slot = owner) {
+  const a = signingHead(local, owner, slot)
+  const b = signingHead(other, owner, slot)
+  if (!a || !b) return 'unknown'
+  if (local.forks.has(owner) || other.forks.has(owner)) return 'conflict'
+  if (slot !== owner) {
+    const states = [local, other].map((net) => net.devices.get(slot).state)
+    if (states.includes('revoked')) return 'revoked'
+    if (states.includes('conflict')) return 'conflict'
+  }
+  if (a === b) return 'same'
+  if (local.events.has(b)) return 'older'
+  if (other.events.has(a)) return 'newer'
+  return 'conflict'
+}
+
 export function revokeDevice(net, grant) {
   const device = net.devices.get(grant)
   if (!device || device.state === 'revoked') throw Error('This device isn’t active.')
