@@ -5,6 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Network } from '../protocol/network.js'
+import { grantDevice, revokeDevice } from '../protocol/devices.js'
+import { merge } from '../protocol/transfer.js'
 import { identity } from '../protocol/events.js'
 import { signed } from '../protocol/statement.js'
 import {
@@ -83,6 +85,21 @@ test('the publisher refuses duplicate, unrelated, removed, reply and delegated s
   await assert.rejects(publishAuthor(net, a, [chosen.id]))
   assert.deepEqual((await publishAuthor(net, a, [])).posts, [])
 })
+test('a writer can include authorized device work and must omit a withdrawn branch', async () => {
+  const { net, a, add, chosen } = await setup()
+  const phone = await identity()
+  const grant = await add(a, grantDevice(phone.id, phone.box))
+  const device = { ...phone, id: a.id, device: phone.id, grant: grant.id }
+  const kept = await add(device, chosen.body)
+  const offline = net.copy()
+  const late = await offline.ingest(await offline.make(device, chosen.body))
+  await add(a, revokeDevice(net, grant.id))
+  const { next } = await merge(net, offline)
+  assert.equal(next.withdrawn.has(late.id), true)
+  assert.equal((await publishAuthor(next, a, [kept.id])).posts[0].source, kept.id)
+  await assert.rejects(publishAuthor(next, a, [late.id]), /current posts/)
+})
+
 test('an edition pins its writer, resists rollback and can replace or retire earlier posts', async () => {
   const { net, a, b, chosen } = await setup()
   const page = await publishAuthor(net, a, [chosen.id])

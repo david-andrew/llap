@@ -50,6 +50,7 @@ export async function publishAuthor(net, me, selected, issued = Date.now()) {
       e.author !== author ||
       e.body.type !== 'post' ||
       net.archived.has(source) ||
+      net.withdrawn.has(source) ||
       net.removed.has(source)
     )
       throw Error('Choose only your own current posts.')
