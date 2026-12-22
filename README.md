@@ -472,6 +472,24 @@ Large approvals can return to the new screen directly. Use [device-return.js](pr
 
 A primary signs grants for independent signing and message keys. Each grant has its own stream, so offline posts merge without competing for the profile head. Use [devices.js](protocol/devices.js) and the [protocol rules](docs/protocol.md#additional-signing-devices). Verify device authorization through `net.ingest` or `net.replay` before treating a signed event as part of the network. Revocation affects peers after they receive it. It doesn’t erase copies. Keep the primary private keys on the original device and in a protected recovery backup.
 
+If someone loses a device, an optional [one-use lock](docs/protocol.md#one-use-device-locks) can ask that device to forget its saved logins. [locks.js](protocol/locks.js) checks each direct helper’s permission and the exact signing device. The helper choice is public. A request requires delivery to a cooperating app. Use a signed device revocation to stop a linked device receiving new mail.
+
+## List relationships, shared pets and communities
+
+Use [bonds.js](protocol/bonds.js) for [two-person consent and shared profile cards](docs/protocol.md#relationships-and-shared-cards). A pet or community has one card ID, even when many people list it. It has no account or signing key. A family relationship lets the two people use different labels. Sending an invitation reveals the participants. The roles and card reference travel encrypted until acceptance. The accepted record is public.
+
+```js
+const invite = await offerBond(net, me, other.id, {
+  kind: 'relationship', fromRole: 'parent', toRole: 'daughter',
+})
+// Sign and distribute the invite as an ordinary app event.
+const review = await openBond(net, other, inviteEvent.id)
+// Show both roles and the public audience before signing the answer.
+const answer = await acceptBond(net, other, inviteEvent.id)
+```
+
+Use `bondBook(net, viewer)` to read the signed result after both updates arrive. Either person can use `endBond`. Before opening a group conversation, review the exact people and check their current messaging permissions independently. [Examples and tests](tests/bonds.test.js) cover a household with two shared pets, a walking group, additional devices and a disconnected member.
+
 ## Send messages and letters
 
 The [mail module](protocol/mail.js) uses the same identity and conversation for short messages and longer letters. Pass all profile IDs including your own to `prepareMail(net, me, members, {mode:'message', text:'Hello'})`, sign the returned body and publish it. Use mode `letter` and include subject for correspondence. The receiving client calls `openMail(net, me, verifiedEvent)`. Every member must have a current path to every other member. See the [wire format and limitations](docs/protocol.md#current-messages-and-letters) before use.

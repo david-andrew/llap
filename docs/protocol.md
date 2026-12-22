@@ -308,6 +308,32 @@ To describe the consequences of losing one direct link, start with the current v
 
 For a private preview of a specific cut, remove the undirected edge on a temporary graph and set only the viewer’s block flag as requested. Preserve any reciprocal block. Compare reachable profiles before and after. Check conversation eligibility from every member’s viewpoint on both graphs. The viewer can still reach a person whose path back is missing. Do not publish a prediction, substitute it for a verified event or treat it as permission to communicate. A replica with different information may see different results.
 
+## Relationships and shared cards
+
+The optional [bonds module](../protocol/bonds.js) uses the `llap.bonds.v1` namespace inside signed `app` records. It associates people with each other or with one named object. All signers are people. A card never becomes an identity, a link, a recipient, a trust signal or permission to message. Compatible readers can ignore the entire extension.
+
+Use closed JSON objects with the usual 4,096 UTF-16 code unit limit on the serialized data. Ignore unrecognized or malformed records. IDs use unpadded base64url for 32 bytes. Names, roles and descriptions use well-formed Unicode with no surrounding whitespace, C0 controls, DEL, U+0085, U+2028–202E or U+2066–2069. A name has 1–64 UTF-16 code units, a role 1–40, and a description 0–240. Render these as text.
+
+| Data | Effect |
+| --- | --- |
+| `{type:"card",kind,name,about,role}` | A named pet or community. Kind is `pet` or `community`. The author is the creator and first participant. The event ID is the stable card ID. |
+| `{type:"offer",to,epoch,digest,box}` | Encrypted invitation from the author to one other person with a current two-way path. Epoch is the sorted list of zero to two current cut IDs for the pair. |
+| `{type:"accept",offer,nonce,bond}` | The invited person publishes the exact agreed terms. The offer field is the invitation event ID. |
+| `{type:"end",offer}` | Either endpoint ends an invitation or withdraws an accepted association. |
+| `{type:"archive",card}` | The creator removes a card and its memberships from current displays. |
+
+The bond is either `{kind:"relationship",fromRole,toRole}` or `{kind:"member",card,role}`. For a relationship the recipient sees the sender as fromRole, and the sender sees the recipient as toRole. A membership specifies an existing card ID and the invited person's role. Only the creator can invite a member. Each card is immutable so a different name cannot silently inherit existing approvals.
+
+### Private invitation and public agreement
+
+1. Check the sender’s signing authority, paths in both directions, blocks and cut epoch. Review the two profiles’ exact receiving devices. Generate a fresh random 32-byte nonce and encode it as an ID. Keep it private until acceptance.
+2. The digest is SHA-256 over the UTF-8 bytes of `llap.bond.v1` followed by a single LF and canonical JSON of `{from,to,epoch,nonce,bond}`, encoded as an ID. Here from is the profile author, including for a linked device. Canonicalize `{nonce,bond}`, encode as UTF-8 and right-pad with ASCII spaces to exactly 512 bytes.
+3. Use the regular [envelope](../protocol/envelope.js) with context `{purpose:"llap.bonds.v1",from,to,epoch,digest}` for both original keys and all active linked devices of the two people, at most 18 slots. Require both original slots and exactly 528 ciphertext bytes including the tag. Recheck the reviewed device list, paths and epoch before sending. The participants, slots and timing are visible. A participant can disclose the terms early.
+4. Open the envelope with its bound context, parse the padded plaintext, check every field and recompute the digest. Check card ownership for a membership. Show both profile labels or the precise card, role and publication audience. On explicit agreement the recipient signs an acceptance revealing the nonce and bond. Other readers check the commitment without decrypting the invitation. A different author or changed terms cannot supply a valid acceptance.
+5. Resolve references across the whole active signed history independent of arrival order. Ignore archived, withdrawn and forked events. A valid end or archive wins regardless of order. A new offer requires new consent. Hide associations if the cut epoch has changed, the parties block one another, or either is outside the viewer’s network. Allow either endpoint to withdraw even after losing the path. The log can retain earlier statements.
+
+Show pending requests only to their endpoints. Use the invitation ID to distinguish relationships, and count each person only once on a card. For repeated accepted memberships show the role from the lexicographically first surviving invitation ID in ASCII order. Keep all surviving IDs accessible for withdrawal. Recheck the exact audience before starting any conversation. Never add a new member to an old conversation automatically or pass along its history.
+
 ## Consensus extension
 
 Consensus describes agreement visible from one profile. It never establishes truth, grants a capability, or imposes a penalty. A client can ignore this entire extension. A conforming participant uses signed `app` events with namespace `llap.consensus.v1` and a JSON object in data. Apply the same unambiguous parsing and length rules as for other records. Ignore unknown and invalid shapes. The entire serialized data string must fit 4,096 UTF-16 code units.
