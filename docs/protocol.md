@@ -134,6 +134,24 @@ Use the prefix `llap:private:1:` and a canonical JSON object comprising the head
 
 Sign UTF-8 of `llap.private.v1`, LF and the canonical header with box added, excluding sig. Verify the outer signature, destination, envelope, inner transfer and both grants before accepting any state. For ongoing sync, check both slots in the local, incoming and reconciled histories. Reject enrollment approvals during sync. Validate private data separately in the receiving app. Apply history and app data together. The sender may omit records. Exchange an update each way for two-way sync. A device that hasn’t received a revocation can still send to the old key.
 
+### One-use device locks
+
+The optional [lock extension](../protocol/locks.js) uses signed `app` records under `llap.locks.v1`. Apply the usual unambiguous JSON and 4,096 code unit limit. Ignore unknown fields, unknown shapes and malformed records in the application view. These notices are public, including the chosen helper, target device and request. Obtain explicit consent. Never include device nicknames, login names, provider IDs, biometric data or secrets.
+
+| Closed payload | Meaning |
+| --- | --- |
+| `{type:"allow",helper,epoch}` | The signing device chooses one directly linked profile for one request. Its slot is the signed device grant or the author ID for an original. The event ID is the permission. |
+| `{type:"cancel",permission}` | The same slot or the owner's original signing key withdraws the permission. |
+| `{type:"lock",permission}` | The chosen helper requests that the authorizing device lock and forget all quick unlock methods. |
+| `{type:"lock-device",device}` | An original key asks its own active linked device to lock and forget all quick unlock methods. |
+| `{type:"lock-device",device,method}` | The same original key asks for a lock and removal of one matching method only. Generate a fresh random 32-byte method ID per enrollment. Share it only in an encrypted device update before removal. |
+
+All references encode 32 bytes as unpadded base64url. The device field is a grant event ID. The epoch is the current sorted list of zero to two cut IDs for this pair, as in a meeting. Evaluate the entire verified active history without using wall time or cross-author arrival order. Exclude withdrawn, archived and forked records. Require a current direct unblocked link, distinct owner and helper, matching cut epoch and active target. A helper's secondary signature must still have an active grant. A valid cancellation wins regardless of order. A later cut permanently expires an old permission. An unrelated account, another linked device of the owner or a mere path cannot substitute for a chosen helper. A new permission needs a new signed record.
+
+Use the permission ID as a durable local receipt for all matching helper requests, and the request ID for each original-key instruction. Apply each once, including across restarts. Ignore a method already gone. Before showing the next state, close unlocked sessions, remove matching local wrappers and retain a passphrase recovery path. Never undo a lock when a later cancellation or cut arrives. A client may miss a request entirely if cancelled before delivery. Avoid relying on these records for urgent delivery. Offline clients, full relays and clients without this extension can miss requests.
+
+This feature cannot establish who is holding a device, grant access, reset credentials, erase remote copies, change links or revoke keys. For a lost linked device, sign a device revocation and distribute it. A stolen original key can still impersonate its owner.
+
 ## Transport
 
 * GET /v1/events?after=0 returns {events, next, more, previous, tip}. Use the returned integer next with the same relay only. Repeat while more is true. Replay entries in order. Keep cursors synchronized with validated state. Start at zero with a new client. A page holds at most 100 events. Start with a null checkpoint. To extend it compute base64url(SHA-256(UTF-8(“llap.log.v1” + LF + prior + LF + event ID))), substituting an empty string for null prior. The previous and tip fields must match the local checkpoint before and after this page. A mismatch indicates an inconsistent prefix and requires review. This local consistency check cannot demonstrate completeness. The reader validates a whole refresh before replacing its view. The reference reader caps each response at 1,600,000 bytes and each refresh at 25,000 records. A refresh defaults to 24 MiB across all decoded response bodies including their page envelopes. A caller may configure a positive byte budget using `sync(net, base, cursor, onEvent, {maxBytes})`. Check limits as bytes arrive and discard the staged view on failure.
