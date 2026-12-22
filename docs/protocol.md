@@ -150,6 +150,8 @@ All references encode 32 bytes as unpadded base64url. The device field is a gran
 
 Use the permission ID as a durable local receipt for all matching helper requests, and the request ID for each original-key instruction. Apply each once, including across restarts. Ignore a method already gone. Before showing the next state, close unlocked sessions, remove matching local wrappers and retain a passphrase recovery path. Never undo a lock when a later cancellation or cut arrives. A client may miss a request entirely if cancelled before delivery. Avoid relying on these records for urgent delivery. Offline clients, full relays and clients without this extension can miss requests.
 
+A private device update can show that its sender knew of a request. Check the sender’s independently verified history before merging (`source` from `receiveDeviceFile`). A locally known request added during the merge gives no such evidence. Inclusion alone cannot establish that the device locked or that anyone removed the saved login.
+
 This feature cannot establish who is holding a device, grant access, reset credentials, erase remote copies, change links or revoke keys. For a lost linked device, sign a device revocation and distribute it. A stolen original key can still impersonate its owner.
 
 ## Transport

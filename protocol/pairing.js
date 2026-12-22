@@ -204,5 +204,13 @@ export async function receiveDeviceFile(raw, net, me) {
   const message = await openFile(header, box, me)
   const { next, records } = await merge(net, message.net)
   checkBoth(next, me, header)
-  return { next, records, from: message.from, applicationData: message.applicationData }
+  // A client may need to distinguish what the sender included (for example,
+  // a lock request) from concurrent records already on the receiving device.
+  return {
+    source: message.net,
+    next,
+    records,
+    from: message.from,
+    applicationData: message.applicationData,
+  }
 }
