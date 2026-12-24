@@ -237,3 +237,6 @@ export function archiveCard(net, me, card) {
     throw Error('Only the creator can remove a card.')
   return bonds.event({ type: 'archive', card })
 }
+
+// The restricted agreement extension uses the same labels as public cards.
+export { bond as bondTerms }
