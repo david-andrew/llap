@@ -33,7 +33,13 @@ function fail() {
 
 // The original key republishes material, including selected posts made on
 // another device. No device grant, chain pointer or address book is required.
-export async function publishAuthor(net, me, selected, issued = Date.now()) {
+export async function publishAuthor(
+  net,
+  me,
+  selected,
+  issued = Date.now(),
+  { includeBio = true } = {},
+) {
   if (me.device || !canSign(net, me)) throw Error('Share from your active original device.')
   if (
     !Array.isArray(selected) ||
@@ -61,7 +67,8 @@ export async function publishAuthor(net, me, selected, issued = Date.now()) {
     issued = Math.max(issued, item.time)
     item.id = await identifier(author, item)
   }
-  const data = { format, author, profile: { kind: 'person', name, bio }, issued, posts }
+  const profile = { kind: 'person', name, bio: includeBio === true ? bio : '' }
+  const data = { format, author, profile, issued, posts }
   return verifyAuthor(await signed('author', me, data), author)
 }
 

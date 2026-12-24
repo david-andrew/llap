@@ -40,6 +40,13 @@ async function setup() {
   const reply = await add(a, { type: 'reply', parent: neighbor.id, text: 'comment' })
   return { net, a, b, add, secret, chosen, neighbor, reply }
 }
+test('a writer can omit a bio from a signed edition without editing their profile', async () => {
+  const { net, a, chosen } = await setup()
+  const page = await publishAuthor(net, a, [chosen.id], undefined, { includeBio: false })
+  assert.equal((await verifyAuthor(page)).profile.bio, '')
+  assert.equal(JSON.stringify(page).includes('My notes'), false)
+  assert.equal(net.people.get(a.id).bio, 'My notes')
+})
 test('a signed publication carries only the chosen posts and cannot enter the graph', async () => {
   const { net, a, b, chosen, secret, neighbor } = await setup()
   const page = await publishAuthor(net, a, [chosen.id])
