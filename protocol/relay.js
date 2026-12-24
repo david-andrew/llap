@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { resolve } from 'node:path'
 import { Network, sync, HistoryConflict } from './network.js'
-import { parseJson, maxWireBytes } from './codec.js'
+import { parseJson, maxWireBytes, maxSeriesBytes, maxSeriesRecords } from './codec.js'
 import { id, matches } from './fields.js'
 import { unpack } from './transfer.js'
 import { sourceAddress, sourceStore } from './sources.js'
@@ -69,7 +69,8 @@ export async function relay(file, options) {
     peakReaders = 0,
     closed = false,
     draining,
-    inFlight = 0
+    inFlight = 0,
+    seriesInFlight = 0
   const startedAt = Date.now()
   let health
   const usage = () => ({
@@ -149,7 +150,7 @@ export async function relay(file, options) {
       listeners.delete(res)
     })
   }
-  function allowed(key) {
+  function allowed(key, cost = 1) {
     const now = Date.now()
     if (buckets.size >= 4096) {
       for (const [k, b] of buckets) if (b.until <= now) buckets.delete(k)
@@ -160,7 +161,8 @@ export async function relay(file, options) {
       bucket = { until: now + 60000, count: 0 }
       buckets.set(key, bucket)
     }
-    return ++bucket.count <= 90
+    bucket.count += cost
+    return bucket.count <= 90
   }
   // Count responses until the transport releases them, including a slow
   // reader that has not drained the socket. Keep room for a current view.
@@ -222,6 +224,7 @@ export async function relay(file, options) {
       }
       const url = new URL(req.url, 'http://localhost')
       const route = req.method + ' ' + url.pathname
+      const series = route === 'POST /v1/events' && url.searchParams.get('series') === '1'
       if (route === 'OPTIONS /v1/events') return send(204)
       const handshake =
         access && (route === 'POST /v1/access/session' || route === 'POST /v1/access/challenge')
@@ -258,10 +261,12 @@ export async function relay(file, options) {
         }
       }
       if (route === 'GET /v1/events') {
+        res.setHeader('LLAP-Series', '1')
+        res.setHeader('Access-Control-Expose-Headers', 'LLAP-Series')
         if (access) {
           const records = net.events.size
           const { historyBytes, ordinaryBytes, ordinaryRecords } = budget.stats(records)
-          const names = ['LLAP-Space', 'LLAP-Service', 'LLAP-Scans', 'Retry-After']
+          const names = ['LLAP-Space', 'LLAP-Service', 'LLAP-Scans', 'LLAP-Series', 'Retry-After']
           res.setHeader('LLAP-Scans', '1')
           if (media) names.push('LLAP-Media')
           if (alerts) {
@@ -298,8 +303,8 @@ export async function relay(file, options) {
         !notification
       )
         return send(404, { error: 'Unknown relay operation.' })
-      if (!allowed(session?.owner ?? req.socket.remoteAddress))
-        return send(429, { error: 'Take a moment and try again in a minute.' })
+      const sender = session?.owner ?? req.socket.remoteAddress
+      if (!allowed(sender)) return send(429, { error: 'Take a moment and try again in a minute.' })
       if (
         !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '') ||
         (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')
@@ -308,18 +313,23 @@ export async function relay(file, options) {
       if (inFlight >= maxSubmissions)
         return send(503, { error: 'This relay is busy. Try again later.' })
       const tooLarge = () => send(413, { error: 'Record too large.' })
-      const limit =
-        handshake || invitation || download || notification || support || scan ? 4096 : maxWireBytes
+      const limit = series
+        ? maxSeriesBytes
+        : handshake || invitation || download || notification || support || scan
+          ? 4096
+          : maxWireBytes
       if (Number(req.headers['content-length']) > limit) return tooLarge()
       // Reserve the last four slots for small requests, including safety
       // changes. Never trust an absent length to bound a streaming body.
       const priority = inFlight >= maxSubmissions - 4
+      if (series && (priority || seriesInFlight >= 2)) health.reject()
       if (
         priority &&
         (download || upload || invitation || scan || Number(req.headers['content-length']) > 32768)
       )
         health.reject()
       inFlight++
+      if (series) seriesInFlight++
       peakInFlight = Math.max(peakInFlight, inFlight)
       try {
         const chunks = []
@@ -331,6 +341,22 @@ export async function relay(file, options) {
           chunks.push(chunk)
         }
         const body = parseJson(Buffer.concat(chunks, size), limit)
+        if (series) {
+          if (
+            !matches(body, {
+              tip: id,
+              events: (rows) =>
+                Array.isArray(rows) && rows.length >= 2 && rows.length <= maxSeriesRecords,
+            })
+          )
+            return send(400, { error: 'Choose a bounded series of signed events.' })
+          if (!allowed(sender, Math.ceil(body.events.length / 4) - 1))
+            return send(429, { error: 'Take a moment and try again in a minute.' })
+          if (access && !body.events.every((wire) => access.permits(session, wire)))
+            return send(403, { error: 'Post from your own active device.' })
+          const eventId = await appendSeries(body, session, size)
+          return send(200, { id: eventId })
+        }
         if (scan) {
           if (!access.valid(session)) return send(403, { error: 'Check your relay access.' })
           if (!matches(body, { slot: id, nonce: id, tag: id }))
@@ -389,6 +415,7 @@ export async function relay(file, options) {
         return send(200, { id: eventId })
       } finally {
         inFlight--
+        if (series) seriesInFlight--
       }
     } catch (err) {
       if (res.headersSent) return res.end()
@@ -416,6 +443,44 @@ export async function relay(file, options) {
   const app = createServer({ requestTimeout: 30000, headersTimeout: 12000 }, handle)
   app.maxConnections = 320
   class StorageError extends Error {}
+  // One publication from one existing signing stream. Stage against the
+  // reader's verified prefix. Nothing is durable until the entire set has
+  // passed the ordinary fresh-write checks and the SQLite transaction.
+  async function appendSeries({ tip, events }, session, bytes) {
+    const check = () => {
+      if (net.tip !== tip)
+        throw new HistoryConflict('The network changed. Review this change again.')
+      if (access && !access.permits(session, events[0])) throw Error('Check your relay access.')
+      health.write({ type: 'app' }, bytes, false)
+    }
+    check()
+    const first = events[0]
+    if (!net.people.has(first?.author)) throw Error('Choose an existing profile.')
+    const staged = net.copy()
+    const records = []
+    for (const wire of events) {
+      if (
+        wire?.author !== first.author ||
+        wire.grant !== first.grant ||
+        !['app', 'post', 'remove', 'profile'].includes(wire.body?.type) ||
+        Buffer.byteLength(JSON.stringify(wire)) > maxWireBytes
+      )
+        throw Error('Choose a single device and supported record types.')
+      const size = staged.events.size
+      const event = await staged.ingest(wire, true)
+      if (size === staged.events.size)
+        throw new HistoryConflict('This change was already received.')
+      records.push(event)
+    }
+    check()
+    try {
+      commitBatch(staged, records, null, true)
+    } catch (error) {
+      if (error instanceof HistoryLimit) throw error
+      throw new StorageError('Your changes could not be confirmed. Check for updates.')
+    }
+    return records.at(-1).id
+  }
   async function append(input, fresh, session, bytes) {
     let inserted = 0
     const event = await net.ingest(input, fresh, (e) => {
@@ -514,7 +579,7 @@ export async function relay(file, options) {
     ready()
     commitBatch(staged, [...staged.events.values()])
   }
-  function commitBatch(staged, records, checkpoint) {
+  function commitBatch(staged, records, checkpoint, publication = false) {
     const change = budget.prepare(net.events.size, records)
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -536,7 +601,10 @@ export async function relay(file, options) {
         const n = pages.record(row)
         if (access) pages.compact(records[i], n)
       }
-      imported += records.length
+      if (publication) {
+        submitted += records.length
+        health.saved()
+      } else imported += records.length
       notice()
     }
   }

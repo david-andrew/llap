@@ -4,6 +4,8 @@
 
 // Relay input, files and QR packets use the same bounded, unambiguous JSON profile.
 export const maxWireBytes = 500 * 1024
+export const maxSeriesBytes = 1_500_000
+export const maxSeriesRecords = 256
 export const maxPageBytes = 1_600_000
 export const maxBundleBytes = 24 * 1024 * 1024
 export const maxBatch = 25_000

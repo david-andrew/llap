@@ -7,7 +7,7 @@
 // replica's checkpoint to resume another.
 import { Network, sync, wireOf } from './network.js'
 import { merge } from './transfer.js'
-import { maxBatch } from './codec.js'
+import { maxBatch, maxSeriesBytes, maxSeriesRecords, utf } from './codec.js'
 import { matches, id, literal } from './fields.js'
 
 const changed = () => {
@@ -36,14 +36,34 @@ function permutation(values, limit) {
     Array.from(values).every((i) => Number.isSafeInteger(i) && i >= 0 && i < values.length)
   )
 }
+// Transport only. Each event keeps its own signature and wire format.
+export function seriesRequest(tip, events) {
+  if (
+    !id(tip) ||
+    !Array.isArray(events) ||
+    events.length < 2 ||
+    events.length > maxSeriesRecords ||
+    utf(JSON.stringify({ tip, events })).length > maxSeriesBytes
+  )
+    throw Error('This change is too large to save together. Choose fewer items or a smaller photo.')
+  return { tip, events }
+}
+
 export class RelayView {
   #base
   #cache
   #options
+  series = false
   constructor(base, { request } = {}) {
     if (typeof base !== 'string') throw Error('Choose a relay address.')
     this.#base = base
-    this.#options = { request }
+    this.#options = {
+      request: async (url, init) => {
+        const response = await (request ?? fetch)(url, init)
+        if (response.ok) this.series = response.headers?.get('LLAP-Series') === '1'
+        return response
+      },
+    }
   }
   async #stage(local, remote, order) {
     const before = local.tip
