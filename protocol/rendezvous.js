@@ -165,6 +165,14 @@ function exchange(auth, guest, options, send, finish, connected) {
         confirmed = false
         channel.onmessage = () => stop('invalid')
         void review(peer)
+      } else if (!confirmed) {
+        // A phone opened from a link might not host its own room. Only
+        // expose its return code once the host knows this exact ticket.
+        try {
+          options.readyForCode?.()
+        } catch {
+          return stop('unavailable')
+        }
       }
     }
     if (!confirmed) return
