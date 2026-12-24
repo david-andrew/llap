@@ -250,7 +250,7 @@ test('a linked phone can host or scan with another person’s original or linked
       assert.equal(isMeetingCode(code), true)
       assert.ok(code.startsWith(p.me.device ? deviceInvitationPrefix : invitationPrefix))
       const link = invitationLink(p.ticket, 'https://example.org/')
-      assert.ok(link.length <= 1400)
+      assert.ok(link.length <= 550)
       const checked = await readInvitation(link)
       assert.deepEqual(checked, p.ticket)
       const text = JSON.stringify(checked)
@@ -296,18 +296,28 @@ test('meeting codes check the exact grant, device signature, prefix, and profile
   const owner = await person('Ari')
   const a = await phone(owner)
   const b = await phone(owner)
-  const raw = (data, prefix = deviceInvitationPrefix) => prefix + encode(utf(JSON.stringify(data)))
-  for (const change of [
-    { grant: b.ticket.grant },
-    { slot: b.ticket.slot },
-    { box: owner.me.box },
-    { sig: owner.ticket.sig },
-    { grant: { ...a.ticket.grant, time: a.ticket.grant.time - 1 } },
-    { grant: { ...a.ticket.grant, body: { ...a.ticket.grant.body, label: 'extra' } } },
+  const code = invitationText(a.ticket)
+  const parts = code.slice(deviceInvitationPrefix.length).split('.')
+  assert.equal(parts.length, 11)
+  const changed = (i, field) => deviceInvitationPrefix + parts.with(i, field).join('.')
+  for (const text of [
+    changed(0, b.me.device),
+    changed(1, b.me.grant),
+    changed(2, '0' + parts[2]),
+    changed(3, b.me.device),
+    changed(4, owner.me.box),
+    changed(5, b.ticket.grant.sig),
+    changed(6, b.ticket.room),
+    changed(7, b.ticket.nonce),
+    changed(8, '+' + parts[8]),
+    changed(9, encode(utf('Jo'))),
+    changed(10, owner.ticket.sig),
+    code + '.',
+    code.slice(0, -1),
+    invitationPrefix + encode(utf(JSON.stringify(a.ticket))),
+    invitationText(owner.ticket).replace(invitationPrefix, deviceInvitationPrefix),
   ])
-    await assert.rejects(async () => readInvitation(raw({ ...a.ticket, ...change })))
-  await assert.rejects(async () => readInvitation(raw(a.ticket, invitationPrefix)))
-  await assert.rejects(async () => readInvitation(raw(owner.ticket)))
+    await assert.rejects(async () => readInvitation(text))
   assert.throws(() => b.dial(a.ticket, a.host()))
   assert.throws(() => owner.dial(b.ticket, b.host()))
   assert.throws(() => a.dial(owner.ticket, owner.host()))
@@ -315,10 +325,13 @@ test('meeting codes check the exact grant, device signature, prefix, and profile
   assert.equal(availableInvitation(owner.net, owner.me, a.ticket), false)
   assert.equal(availableInvitation(owner.net, owner.me, { ...a.ticket }), false)
   const longest = await phone(await person('猫'.repeat(48)))
+  assert.ok(invitationText(longest.ticket).length < 700)
   assert.deepEqual(
     await readInvitation(invitationLink(longest.ticket, 'https://example.org/')),
     longest.ticket,
   )
+  const punctuation = await phone(await person('\ufeffA. Jo / 🌲 #'))
+  assert.deepEqual(await readInvitation(invitationText(punctuation.ticket)), punctuation.ticket)
 })
 
 test('a known device removal stops a new scan, a pending comparison and release of history', async () => {

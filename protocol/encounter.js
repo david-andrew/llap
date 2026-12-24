@@ -135,10 +135,50 @@ export async function invitation(net, me, roomKey) {
 
 export function invitationText(ticket) {
   if (!checked.has(ticket) || !alive(ticket)) throw expired()
-  const prefix = ticket.v === 2 ? deviceInvitationPrefix : invitationPrefix
-  return prefix + encode(utf(canon(ticket)))
+  if (ticket.v === 1) return invitationPrefix + encode(utf(canon(ticket)))
+  // Keep a phone code about the same size as a v1 invitation. Every field
+  // except the two decimal times is canonical unpadded base64url.
+  const g = ticket.grant
+  return (
+    deviceInvitationPrefix +
+    [
+      g.author,
+      g.prev,
+      g.time,
+      g.body.key,
+      g.body.box,
+      g.sig,
+      ticket.room,
+      ticket.nonce,
+      ticket.expires,
+      encode(utf(ticket.name)),
+      ticket.sig,
+    ].join('.')
+  )
 }
 const unreadable = () => Error('Use a one-scan invitation from the other screen.')
+async function readDeviceCode(text) {
+  const parts = text.slice(deviceInvitationPrefix.length).split('.')
+  if (parts.length !== 11) throw unreadable()
+  const [author, prev, issuedAt, key, box, proof, room, nonce, until, encodedName, sig] = parts
+  const time = Number(issuedAt),
+    expires = Number(until)
+  if (!instant(time) || String(time) !== issuedAt || !instant(expires) || String(expires) !== until)
+    throw unreadable()
+  const name = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+    decode(encodedName),
+  )
+  const grant = {
+    v: 1,
+    author,
+    prev,
+    time,
+    body: { type: 'device', action: 'grant', key, box },
+    sig: proof,
+  }
+  const slot = encode(await hash(canon(grant)))
+  return verifyInvitation({ v: 2, slot, box, name, room, nonce, expires, grant, sig })
+}
 function browserAddress(address) {
   if (
     typeof address !== 'string' ||
@@ -180,10 +220,9 @@ export function readInvitation(text) {
     browserAddress(text.slice(0, hash))
     text = text.slice(hash + 1)
   }
-  const device = text.startsWith(deviceInvitationPrefix)
-  const prefix = device ? deviceInvitationPrefix : invitationPrefix
-  const data = parseJson(decode(text.slice(prefix.length)), 1400)
-  if (data?.v !== (device ? 2 : 1)) throw unreadable()
+  if (text.startsWith(deviceInvitationPrefix)) return readDeviceCode(text)
+  const data = parseJson(decode(text.slice(invitationPrefix.length)), 1400)
+  if (data?.v !== 1) throw unreadable()
   return verifyInvitation(data)
 }
 
