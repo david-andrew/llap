@@ -468,6 +468,8 @@ For two scans in either order, pass an optional `waitForCode(peer)` callback to 
 
 Original devices still use v1. A linked phone can show or scan the same way using a v2 ticket that includes its signed permission. Use `invitationOwner(ticket)` for the person and `ticket.slot` for the device. Check `availableInvitation(net, me, ticket)` before connecting. An unfamiliar permission needs the full signed history before it can establish a link. A removal can only take effect on devices that have received it. Older software can exchange files or use two original devices.
 
+For two people on the same invitation-only service, [group scan checks](docs/protocol.md#optional-group-scan-checks) can reuse its existing update stream. If `access.scanHints` is true, display `scanCode(slot, nonce)` and call `access.watchScan(nonce, receive, signal)`. After checking a local `readScanCode` result, call `access.reportScan(result, nonce, signal)`. Check both the slot and `await scanTag(result.nonce)` against the incoming hint. Abort when leaving the screen. The service sees which devices meet. Both people must still check the words and confirm.
+
 ## Keep one identity on multiple devices
 
 Use [pairing.js](protocol/pairing.js) to [pair two devices](docs/protocol.md#pair-a-new-device) and exchange encrypted updates. Show the words on both screens before granting access and again before accepting an approval. A private update can include selected application data. Keep passphrases and long-term private keys on the device that created them.

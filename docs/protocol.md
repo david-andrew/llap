@@ -200,6 +200,15 @@ Treat the service's account of available space, problems, volunteers and acknowl
 
 The reference service uses HTTP 503 with code `relay-busy` when deferring work. Respect `Retry-After` where present. The reference reader retries a paced history GET up to twice with jitter when the interval is one second. Cancel pending reads on lock. Keep drafts and reconcile missing write receipts against verified history before retrying. Safety changes have priority but cannot be guaranteed when the host has no space, is unreachable or is refusing service.
 
+### Optional group scan checks
+
+An invitation-only service can advertise `LLAP-Scans: 1` on authenticated reads of `/v1/events`. Expose this header to browser clients. It lets two people already using that service see when the other screen reads their code. The service learns which devices are meeting and when. No signed record is created. Without support, keep a manual comparison available.
+
+1. Show `llap:scan:1:SLOT:NONCE`. SLOT is the profile key or the active grant ID for this device. NONCE is a fresh random 32-byte value for this screen. Both are canonical unpadded base64url. Listen only while this code is on screen, for at most five minutes. Discard the nonce on exit.
+2. After a local scan, check that the scanned slot belongs to another available, unblocked person in this group. Send an authenticated `POST /v1/scans` with exactly `{slot,nonce,tag}` as JSON, at most 4,096 bytes. Use the **scanned** slot and nonce. The tag is unpadded base64url of SHA-256 over the UTF-8 text `llap.scan.v1`, LF and the **sender’s own** displayed nonce.
+3. The service derives FROM from the active session. To open authenticated update streams for the scanned device only, send the comment `: llap-scan NONCE FROM TAG` followed by two LF bytes. Skip blocked pairs, the same profile and inactive devices. Return 204 for a valid submission even if there is no recipient. Never queue, persist, count as a log entry or replay a check.
+4. Ignore checks for unknown nonces. To advance automatically, require a local scan whose slot equals FROM and whose nonce gives TAG. A check is an advisory hint that can be lost or forged. Never use it to choose a person, accept a meeting or grant access. Compare words in person and require both ordinary signed meeting records.
+
 ### Optional chat alerts
 
 An invitation-only service can offer [Web Push](https://www.rfc-editor.org/rfc/rfc8030.html) for individual conversations. Alerts are an operator and device preference. They contribute nothing to graph access, signed history or private device sync.

@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-import { canon, utf, encode, decode } from './events.js'
+import { canon, utf, encode, decode, hash } from './events.js'
 import { literal, matches, id, instant, signature } from './fields.js'
 import { parseJson, readResponse } from './codec.js'
 import { storageDays, storedCipher } from './media.js'
@@ -10,6 +10,22 @@ import { alertCommand, alertStatus, readAlerts } from './alerts.js'
 
 // An invitation grants access to one service. It is never a graph event.
 export const invitationPrefix = 'llap:join:1:'
+// A short-lived hint for two screens on the same service. Never use a
+// receipt to select a person, sign a record or grant access.
+export const scanPrefix = 'llap:scan:1:'
+export function scanCode(slot, nonce) {
+  if (!id(slot) || !id(nonce)) throw Error('Check the meeting code.')
+  return scanPrefix + slot + ':' + nonce
+}
+export function readScanCode(value) {
+  if (typeof value !== 'string' || value.length !== scanPrefix.length + 87) return
+  const [slot, nonce] = value.slice(scanPrefix.length).split(':')
+  if (id(slot) && id(nonce) && value === scanCode(slot, nonce)) return { slot, nonce }
+}
+export async function scanTag(nonce) {
+  if (!id(nonce)) throw Error('Check the meeting code.')
+  return encode(await hash('llap.scan.v1\n' + nonce))
+}
 export const lifetime = 24 * 60 * 60 * 1000
 export const accessOrigin = (value) => {
   if (typeof value !== 'string' || value.length > 240) return false
@@ -212,6 +228,8 @@ export class RelayAccess {
   #media
   #alerts
   #service
+  #scanHints = false
+  #scans = new Map()
   #serviceVersion = 0
   #observers = new Set()
   #alertVersion = 0
@@ -235,6 +253,25 @@ export class RelayAccess {
   }
   get alerts() {
     if (!this.#lifetime.signal.aborted) return this.#alerts
+  }
+  get scanHints() {
+    return this.#scanHints && !this.#lifetime.signal.aborted
+  }
+  watchScan(nonce, receive, signal) {
+    if (!this.scanHints || !id(nonce) || typeof receive !== 'function' || this.#scans.has(nonce))
+      throw unavailable()
+    signal.throwIfAborted()
+    this.#scans.set(nonce, receive)
+    signal.addEventListener('abort', () => this.#scans.delete(nonce), { once: true })
+  }
+  async reportScan({ slot, nonce }, mine, signal) {
+    if (!this.scanHints || !id(slot) || !id(nonce)) throw unavailable()
+    const result = await this.request(this.#origin + '/v1/scans', {
+      ...post({ slot, nonce, tag: await scanTag(mine) }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    })
+    void result.body?.cancel().catch(() => {})
+    if (result.status !== 204) throw Error('Couldn’t send the scan check.')
   }
   get service() {
     if (!this.#lifetime.signal.aborted) return this.#service
@@ -305,6 +342,7 @@ export class RelayAccess {
         '/v1/media',
         '/v1/media/read',
         '/v1/alerts',
+        '/v1/scans',
       ].includes(destination.pathname)
     )
       throw unavailable()
@@ -329,6 +367,7 @@ export class RelayAccess {
         this.#observe(result.headers.get('LLAP-Service'))
       if (result.ok && destination.pathname === '/v1/events' && (init.method ?? 'GET') === 'GET') {
         this.#space = readRelaySpace(result.headers.get('LLAP-Space'))
+        this.#scanHints = result.headers.get('LLAP-Scans') === '1'
         this.#media = readRelayMedia(result.headers.get('LLAP-Media'))
         if (version === this.#alertVersion)
           this.#alerts = readAlerts(result.headers.get('LLAP-Alerts'))
@@ -430,7 +469,7 @@ export class RelayAccess {
     if (!matches(value, { seen: literal(true) })) throw unavailable()
   }
   // EventSource accepts no Authorization header. Read just the bounded
-  // count frames from this relay with fetch instead. Counts are wakeups,
+  // count frames and optional notices with fetch instead. Counts are wakeups,
   // never evidence that a record is authentic or that a message arrived.
   watch(changed, paused, serviceChanged) {
     const stop = new AbortController()
@@ -483,6 +522,11 @@ export class RelayAccess {
             if (line.length > 256) throw Error('Unexpected update stream.')
             if (!signal.aborted && line.startsWith(': llap-service '))
               access.#observe(line.slice(': llap-service '.length))
+            if (!signal.aborted && line.startsWith(': llap-scan ')) {
+              const [nonce, slot, tag, ...rest] = line.slice(': llap-scan '.length).split(' ')
+              if (!rest.length && id(nonce) && id(slot) && id(tag))
+                access.#scans.get(nonce)?.({ slot, tag })
+            }
             if (!line || line.startsWith(':')) continue
             if (!/^data: ?(?:0|[1-9]\d{0,9})$/.test(line)) throw Error('Unexpected update stream.')
             latest = Number(line.slice(5))
@@ -530,6 +574,7 @@ export class RelayAccess {
   }
   close() {
     this.#lifetime.abort()
+    this.#scans.clear()
     this.#session = undefined
     this.#me = undefined
   }

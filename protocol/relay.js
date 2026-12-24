@@ -126,6 +126,16 @@ export async function relay(file, options) {
       if ((access && !access.valid(session)) || !client.write('data: ' + net.events.size + '\n\n'))
         client.end()
   }
+  // No queue, disk write, new subscription or presence response. Only an
+  // already open stream for the scanned device can receive the hint.
+  function scanNotice(session, { slot, nonce, tag }) {
+    const from = session.grant ?? session.owner
+    for (const [client, target] of listeners) {
+      if ((target.grant ?? target.owner) !== slot || target.owner === session.owner) continue
+      if (!access.valid(target) || net.blocked(session.owner, target.owner)) continue
+      if (!client.write(': llap-scan ' + nonce + ' ' + from + ' ' + tag + '\n\n')) client.end()
+    }
+  }
   function stream(res, session) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
     res.write('data: ' + net.events.size + '\n\n')
@@ -217,6 +227,7 @@ export async function relay(file, options) {
         access && (route === 'POST /v1/access/session' || route === 'POST /v1/access/challenge')
       const invitation = access && route === 'POST /v1/invitations'
       const support = access && route === 'POST /v1/contact'
+      const scan = access && route === 'POST /v1/scans'
       const notification = alerts && route === 'POST /v1/alerts'
       const upload = media && route === 'POST /v1/media'
       const download = media && route === 'POST /v1/media/read'
@@ -230,6 +241,7 @@ export async function relay(file, options) {
             '/v1/access/session',
             '/v1/invitations',
             '/v1/contact',
+            '/v1/scans',
           ].includes(url.pathname) ||
             (alerts && url.pathname === '/v1/alerts') ||
             (media && ['/v1/media', '/v1/media/read'].includes(url.pathname)))
@@ -249,7 +261,8 @@ export async function relay(file, options) {
         if (access) {
           const records = net.events.size
           const { historyBytes, ordinaryBytes, ordinaryRecords } = budget.stats(records)
-          const names = ['LLAP-Space', 'LLAP-Service', 'Retry-After']
+          const names = ['LLAP-Space', 'LLAP-Service', 'LLAP-Scans', 'Retry-After']
+          res.setHeader('LLAP-Scans', '1')
           if (media) names.push('LLAP-Media')
           if (alerts) {
             names.push('LLAP-Alerts')
@@ -279,6 +292,7 @@ export async function relay(file, options) {
         !handshake &&
         !invitation &&
         !support &&
+        !scan &&
         !upload &&
         !download &&
         !notification
@@ -295,14 +309,14 @@ export async function relay(file, options) {
         return send(503, { error: 'This relay is busy. Try again later.' })
       const tooLarge = () => send(413, { error: 'Record too large.' })
       const limit =
-        handshake || invitation || download || notification || support ? 4096 : maxWireBytes
+        handshake || invitation || download || notification || support || scan ? 4096 : maxWireBytes
       if (Number(req.headers['content-length']) > limit) return tooLarge()
       // Reserve the last four slots for small requests, including safety
       // changes. Never trust an absent length to bound a streaming body.
       const priority = inFlight >= maxSubmissions - 4
       if (
         priority &&
-        (download || upload || invitation || Number(req.headers['content-length']) > 32768)
+        (download || upload || invitation || scan || Number(req.headers['content-length']) > 32768)
       )
         health.reject()
       inFlight++
@@ -317,6 +331,13 @@ export async function relay(file, options) {
           chunks.push(chunk)
         }
         const body = parseJson(Buffer.concat(chunks, size), limit)
+        if (scan) {
+          if (!access.valid(session)) return send(403, { error: 'Check your relay access.' })
+          if (!matches(body, { slot: id, nonce: id, tag: id }))
+            return send(400, { error: 'Invalid scan check.' })
+          scanNotice(session, body)
+          return send(204)
+        }
         if (support) {
           try {
             const changed = access.help(session, body, health.acknowledge)
@@ -363,9 +384,9 @@ export async function relay(file, options) {
         const { event, bytes } = upload ? readUpload(body, media.days) : { event: body }
         if (access && !access.permits(session, event))
           return send(403, { error: 'Post from your own active device.' })
-        const id = await append(event, true, session, bytes)
+        const eventId = await append(event, true, session, bytes)
         submitted++
-        return send(200, { id })
+        return send(200, { id: eventId })
       } finally {
         inFlight--
       }
