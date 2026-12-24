@@ -458,11 +458,13 @@ The [call controls](protocol/call.js) validate a temporary invitation for an exa
 
 Pass incoming data channels to `accept(channel)`, newly offered verified events to `offer(event)`, and the IDs of newly saved records from that peer to `saved(ids)` **after** the durable write. Call `close()` when the connection ends. Use `confirmed(eventID, owner)` only as a private hint from an addressed device. Never promise that the person saw the message.
 
-## Introduce two original devices
+## Meet in person on any active device
 
 The [one-scan meeting](docs/protocol.md#one-scan-meetings) extension uses short, signed invitations even when the history is too large for a QR code. Use [encounter.js](protocol/encounter.js) for the comparison, two approvals and signed history merge. [rendezvous.js](protocol/rendezvous.js) supplies a data-only room. Its address is separate from live messaging. The user must see who is asking, compare the words in person and agree to share the full public record. A signed invitation alone never establishes a link.
 
 For phone cameras, show `invitationLink(ticket, "https://example.org/")` with your own fixed application address. For a text fallback, use `invitationText(ticket)`. `await readInvitation(text)` validates either form locally. Scanners should never navigate to a supplied URL. Only dial after consent.
+
+Original devices still use v1. A linked phone can show or scan the same way using a v2 ticket that includes its signed permission. Use `invitationOwner(ticket)` for the person and `ticket.slot` for the device. Check `availableInvitation(net, me, ticket)` before connecting. An unfamiliar permission needs the full signed history before it can establish a link. A removal can only take effect on devices that have received it. Older software can exchange files or use two original devices.
 
 ## Keep one identity on multiple devices
 

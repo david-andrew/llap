@@ -6,12 +6,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Network } from '../protocol/network.js'
 import { identity, encode, decode, utf } from '../protocol/events.js'
+import { grantDevice, revokeDevice, signingHead } from '../protocol/devices.js'
+import { merge, pack } from '../protocol/transfer.js'
 import { freshNonce, permitted, handshake } from '../protocol/live.js'
 import {
   invitation,
   invitationText,
   invitationLink,
   invitationPrefix,
+  deviceInvitationPrefix,
+  invitationOwner,
+  isMeetingCode,
+  availableInvitation,
   readInvitation,
   encounterHandshake,
   ceremony,
@@ -22,7 +28,7 @@ async function person(name) {
   const me = await identity(),
     net = new Network(),
     key = freshNonce()
-  const p = { net, me, key }
+  const p = { net, me }
   await write(p, { type: 'profile', box: me.box, bio: 'Details for my network', name })
   await write(p, {
     type: 'post',
@@ -30,6 +36,19 @@ async function person(name) {
     place: 'Here',
     topic: 'Art',
   })
+  return screen(net, me, key)
+}
+async function phone(owner) {
+  const key = await identity()
+  const grant = await write(owner, grantDevice(key.id, key.box))
+  return screen(
+    owner.net.copy(),
+    { ...key, id: owner.me.id, device: key.id, grant: grant.id },
+    freshNonce(),
+  )
+}
+async function screen(net, me, key) {
+  const p = { net, me, key }
   p.invite = () => invitation(net, me, key)
   p.ticket = await p.invite()
   p.host = () => encounterHandshake(net, me, p.ticket)
@@ -62,7 +81,13 @@ async function agree(a, b) {
 }
 async function link(a, b) {
   const prepare = async (p, q) => {
-    const { next, wire } = await p.active.prepare(q.public)
+    const { next, wire, receipt } = await p.active.prepare(q.public)
+    assert.equal(receipt.slot, q.me.grant ?? q.me.id)
+    assert.equal(wire.author, p.me.id)
+    assert.equal(wire.device, p.me.device)
+    assert.equal(wire.grant, p.me.grant)
+    assert.equal(wire.body.to, q.me.id)
+    assert.equal(wire.prev, signingHead(p.net, p.me.id, p.me.grant))
     p.net.replace(next)
     return JSON.stringify(wire)
   }
@@ -207,4 +232,184 @@ test('a name change, a simultaneous post or an unrelated final event stops the m
   await start(a, b)
   await write(b, { type: 'profile', box: b.me.box, name: 'New name', bio: '' })
   await assert.rejects(b.active.confirm(), /expired/)
+})
+
+test('a linked phone can host or scan with another person’s original or linked device', async () => {
+  for (const [host, guest] of [
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
+    const one = await person('Ari')
+    const two = await person('Jo')
+    const a = host ? await phone(one) : one
+    const b = guest ? await phone(two) : two
+    for (const p of [a, b]) {
+      assert.equal(invitationOwner(p.ticket), p.me.id)
+      const code = invitationText(p.ticket)
+      assert.equal(isMeetingCode(code), true)
+      assert.ok(code.startsWith(p.me.device ? deviceInvitationPrefix : invitationPrefix))
+      const link = invitationLink(p.ticket, 'https://example.org/')
+      assert.ok(link.length <= 1400)
+      const checked = await readInvitation(link)
+      assert.deepEqual(checked, p.ticket)
+      const text = JSON.stringify(checked)
+      for (const hidden of [
+        p.key,
+        p.me.signKey,
+        p.me.boxKey,
+        'A post',
+        'Details',
+        'history',
+        'events',
+      ])
+        assert.ok(!text.includes(hidden))
+      if (p.me.device) {
+        assert.equal(checked.slot, p.me.grant)
+        assert.ok(Object.isFrozen(checked.grant))
+        assert.ok(Object.isFrozen(checked.grant.body))
+        assert.ok(!text.includes(one.me.signKey) && !text.includes(two.me.signKey))
+      }
+    }
+    await start(a, b)
+    assert.equal(a.net.people.size, 1)
+    assert.equal(b.net.people.size, 1)
+    await assert.rejects(a.active.share())
+    await agree(a, b)
+    await link(a, b)
+    for (const [p, root, other] of [
+      [a, one, two],
+      [b, two, one],
+    ]) {
+      assert.equal(p.net.people.size, 2)
+      assert.ok(p.net.canMessage(root.me.id, other.me.id))
+      if (!p.me.device) continue
+      assert.equal(p.net.heads.get(root.me.id), root.net.heads.get(root.me.id))
+      const { next } = await merge(root.net, p.net)
+      assert.ok(next.canMessage(root.me.id, other.me.id))
+      await assert.rejects(p.net.make(p.me, { type: 'cut', to: other.me.id, block: false }))
+    }
+  }
+})
+
+test('meeting codes check the exact grant, device signature, prefix, and profile identity', async () => {
+  const owner = await person('Ari')
+  const a = await phone(owner)
+  const b = await phone(owner)
+  const raw = (data, prefix = deviceInvitationPrefix) => prefix + encode(utf(JSON.stringify(data)))
+  for (const change of [
+    { grant: b.ticket.grant },
+    { slot: b.ticket.slot },
+    { box: owner.me.box },
+    { sig: owner.ticket.sig },
+    { grant: { ...a.ticket.grant, time: a.ticket.grant.time - 1 } },
+    { grant: { ...a.ticket.grant, body: { ...a.ticket.grant.body, label: 'extra' } } },
+  ])
+    await assert.rejects(async () => readInvitation(raw({ ...a.ticket, ...change })))
+  await assert.rejects(async () => readInvitation(raw(a.ticket, invitationPrefix)))
+  await assert.rejects(async () => readInvitation(raw(owner.ticket)))
+  assert.throws(() => b.dial(a.ticket, a.host()))
+  assert.throws(() => owner.dial(b.ticket, b.host()))
+  assert.throws(() => a.dial(owner.ticket, owner.host()))
+  assert.throws(() => encounterHandshake(b.net, b.me, a.ticket))
+  assert.equal(availableInvitation(owner.net, owner.me, a.ticket), false)
+  assert.equal(availableInvitation(owner.net, owner.me, { ...a.ticket }), false)
+  const longest = await phone(await person('猫'.repeat(48)))
+  assert.deepEqual(
+    await readInvitation(invitationLink(longest.ticket, 'https://example.org/')),
+    longest.ticket,
+  )
+})
+
+test('a known device removal stops a new scan, a pending comparison and release of history', async () => {
+  const owner = await person('Ari')
+  const a = await phone(owner)
+  const b = await person('Jo')
+  await start(a, b)
+  await a.active.accept(await b.active.confirm())
+  await b.active.accept(await a.active.confirm())
+  await write(owner, revokeDevice(owner.net, a.me.grant))
+  b.net.replace((await merge(b.net, owner.net)).next)
+  assert.equal(availableInvitation(b.net, b.me, a.ticket), false)
+  assert.throws(() => b.dial(a.ticket, a.host()))
+  await assert.rejects(b.active.share(), /expired/)
+  a.net.replace((await merge(a.net, owner.net)).next)
+  await assert.rejects(a.active.share(), /expired/)
+  await assert.rejects(a.invite())
+  assert.equal(b.net.canMessage(b.me.id, owner.me.id), false)
+})
+
+test('history and final confirmation must come from the same authorized signing stream', async () => {
+  const owner = await person('Ari')
+  const a = await phone(owner)
+  const sibling = await phone(owner)
+  const b = await person('Jo')
+  await start(a, b)
+  await agree(a, b)
+  await assert.rejects(b.active.prepare(JSON.stringify(await pack(owner.net, owner.me))))
+  await assert.rejects(b.active.prepare(JSON.stringify(await pack(sibling.net, sibling.me))))
+  const fromA = await a.active.prepare(b.public)
+  const fromB = await b.active.prepare(a.public)
+  await assert.rejects(b.active.finish(JSON.stringify(fromA.wire)))
+  b.net.replace(fromB.next)
+  const fromRoot = await b.net.make(owner.me, fromA.wire.body)
+  await assert.rejects(b.active.finish(JSON.stringify(fromRoot)))
+  await write(owner, revokeDevice(owner.net, a.me.grant))
+  b.net.replace((await merge(b.net, owner.net)).next)
+  await assert.rejects(b.active.finish(JSON.stringify(fromA.wire)))
+  assert.equal(b.net.canMessage(b.me.id, owner.me.id), false)
+})
+
+test('a change on either the device stream or its owner stream interrupts the exchange', async () => {
+  for (const onPhone of [true, false]) {
+    const owner = await person('Ari')
+    const a = await phone(owner)
+    const b = await person('Jo')
+    await start(a, b)
+    await agree(a, b)
+    await write(onPhone ? a : owner, { type: 'post', text: 'A new update', topic: '', place: '' })
+    if (!onPhone) a.net.replace((await merge(a.net, owner.net)).next)
+    await assert.rejects(a.active.prepare(b.public), /changed/)
+    assert.equal(a.net.people.size, 1)
+  }
+})
+
+test('a new phone can extend a known profile but a competing device grant cannot', async () => {
+  const a = await person('Ari')
+  const b = await person('Jo')
+  await start(a, b)
+  await agree(a, b)
+  await link(a, b)
+  const secondCopy = { me: a.me, net: a.net.copy() }
+  const first = await phone(a)
+  const competing = await phone(secondCopy)
+  assert.equal(availableInvitation(b.net, b.me, first.ticket), true)
+  assert.equal(b.net.devices.size, 0)
+  await start(first, b)
+  await agree(first, b)
+  await link(first, b)
+  assert.equal(availableInvitation(b.net, b.me, competing.ticket), false)
+  assert.throws(() => b.dial(competing.ticket, competing.host()))
+  assert.equal(b.net.devices.size, 1)
+  assert.equal(b.net.forks.size, 0)
+})
+
+test('owner cuts set the comparison epoch on linked devices and a block stops a second scan', async () => {
+  const owner = await person('Ari')
+  const a = await phone(owner)
+  const b = await person('Jo')
+  await start(a, b)
+  await agree(a, b)
+  await link(a, b)
+  owner.net.replace((await merge(owner.net, a.net)).next)
+  const cut = await write(owner, { type: 'cut', to: b.me.id, block: false })
+  a.net.replace((await merge(a.net, owner.net)).next)
+  const again = await start(a, b)
+  assert.deepEqual(again.epoch, [cut.id])
+  await agree(a, b)
+  await link(a, b)
+  await write(b, { type: 'cut', to: owner.me.id, block: true })
+  assert.equal(availableInvitation(b.net, b.me, a.ticket), false)
+  assert.throws(() => b.dial(a.ticket, a.host()))
+  assert.equal(b.net.canMessage(b.me.id, a.me.id), false)
 })
