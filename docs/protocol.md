@@ -339,6 +339,26 @@ To describe the consequences of losing one direct link, start with the current v
 
 For a private preview of a specific cut, remove the undirected edge on a temporary graph and set only the viewer’s block flag as requested. Preserve any reciprocal block. Compare reachable profiles before and after. Check conversation eligibility from every member’s viewpoint on both graphs. The viewer can still reach a person whose path back is missing. Do not publish a prediction, substitute it for a verified event or treat it as permission to communicate. A replica with different information may see different results.
 
+## Restricted items
+
+The optional [sharing module](../protocol/sharing.js) lets an application send a signed object to a snapshot of a person's network. It uses ordinary version 1 or 2 `app` events. Relays and readers that know nothing about the extension can carry these events. It grants no links, messaging rights or identity claims. Public objects use the application's existing public format.
+
+### Readers
+
+Always include the author. The rule is one of `self`, `direct`, `two`, `three`, `network`, or a nonempty ascending list of distinct other profile IDs. Use shortest current distances from the author of at most 0, 1, 2, 3 or any finite number of links respectively. Include only people with a path back. Reject an explicit selection if anyone is ineligible. Add every active receiving slot for every selected person. Refuse to exceed 72 slots, including the author's own devices. Show the selection before signing and check the exact people and slots again at publication. Never truncate or fall back to public.
+
+This is a snapshot. New links and devices receive no earlier keys automatically. A reader must have a current path both ways to the author or be the author, and must be one of the original recipients. An authorized device can share a retained key for one item with another active device of that same profile through an approved encrypted device transfer. Retiring or replacing an item, cutting a path and revoking a device cannot destroy keys, plaintext or old histories held by others. Applications must explain this limitation. The claimed distance rule cannot prove what the sender's graph looked like.
+
+### Encoding
+
+Use namespace `llap.share.v1`. The base fields are `app` (an application namespace following the same syntax as an app event), `item` (32 random bytes in base64url, unchanged across revisions), and `revision` (integer 1 through 10^12, starting at 1 and incremented for each change). For an update check the current event ID before signing. An item is scoped to its author and app. Its signed public metadata exposes these fields, event time, approximate size, the issuing device and all wrapped slot IDs.
+
+Use a fresh [envelope](#envelopes) for each revision. The context is `{purpose:"llap.share.v1", app, item, revision, author, slot}` with slot equal to the issuing grant ID or the original author's ID. The UTF-8 plaintext is at most 448 KiB, a closed JSON object `{rule, members, value}`. Members are the sorted distinct profile IDs including the author. Value is an application object. Require a primary slot for each member, no other recipient beyond these profiles and their devices, and a slot for the issuer. Check the explicit list or self rule against membership. Validate the application's own schema before using any decrypted value.
+
+Concatenate the envelope's base64url cipher, a literal dot and the compact JSON array of key wraps in slot order. While more than 3,200 characters remain, emit the first up to 4,096 as raw `data` of an `llap.share.part.v1` event and consume them. Emit the final `llap.share.v1` event with JSON data containing the base fields plus `salt`, `iv`, `ephemeral`, `parts` (the count, 0 through 152), and `tail` (the remaining string, possibly empty). All records must fit the usual 4,096 character cap. A reader walks exactly that many immediate signed predecessors in the same author's same issuing stream. Require active part records, each full except possibly the one immediately before the final event. Reverse those pieces, append the tail and check the envelope. Only the final signature publishes the item. Unfinished pieces have no independent meaning.
+
+To withdraw, sign a new revision with just the base fields plus `closed:true`. Among structurally valid active records for each author, app and item, choose the greatest revision, favor withdrawal at equal revisions, then choose the lexicographically greater event ID. Apply this rule **before** attempting decryption so an excluded reader never falls back to an earlier revision. Ignore closed, malformed, unreadable or unknown content. Keep decrypted views separate from signed history and public exports.
+
 ## Relationships and shared cards
 
 The optional [bonds module](../protocol/bonds.js) uses the `llap.bonds.v1` namespace inside signed `app` records. It associates people with each other or with one named object. All signers are people. A card never becomes an identity, a link, a recipient, a trust signal or permission to message. Compatible readers can ignore the entire extension.

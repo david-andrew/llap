@@ -369,6 +369,22 @@ if (size) {
 
 Offer the full file when `changesSize` returns null or the recipient lacks earlier history. Hints cannot grant a path, identify a person or stand in for a signature.
 
+## Share a restricted item
+
+Use [an encrypted snapshot](docs/protocol.md#restricted-items) to choose readers by distance or by name. Review the reader and device list with the author. A later link alone cannot open an earlier post. People who already received something can keep it.
+
+```js
+import { previewShare, prepareShare, shares, openShare } from './protocol/sharing.js'
+
+const app = 'example.notes.v1'
+const audience = previewShare(net, me.id, 'two')
+// Show audience.members and audience.slots before confirming.
+const bodies = await prepareShare(net, me, app, { text: 'Meet by the clock' }, audience)
+for (const body of bodies) await net.ingest(await net.make(me, body), true)
+const mine = shares(net, app).find((item) => item.author === me.id)
+const { value } = await openShare(net, me, mine)
+```
+
 ## Shared tools
 
 Use [a signed list](docs/protocol.md#shared-lists) for a signup sheet, equipment exchange or directory. People can open the same list from different apps. No remote code loads when a list arrives. This example assumes an existing graph and a local identity with a profile.
