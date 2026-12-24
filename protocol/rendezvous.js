@@ -253,6 +253,14 @@ export async function hostDeviceReturn(receiver, key, options) {
 export async function joinDeviceReturn(sender, options) {
   return joinRoom('llap-device', await roomFor(sender.hash), sender.start, options)
 }
+export async function listenDiagnostics(viewer, key, options) {
+  if (viewer.sending || !viewer.valid()) throw Error('Open a new troubleshooting viewer.')
+  return hostRoom('llap-diagnostic', await roomFor(viewer.hash), key, viewer.start, options)
+}
+export async function sendDiagnostics(source, options) {
+  if (!source.sending || !source.valid()) throw Error('Choose a current troubleshooting viewer.')
+  return joinRoom('llap-diagnostic', await roomFor(source.hash), source.start, options)
+}
 function hostRoom(game, room, key, authenticate, options) {
   if (!id(key)) throw Error('Create a local room key first.')
   checkOptions(options)

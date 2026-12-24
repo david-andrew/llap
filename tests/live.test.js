@@ -116,3 +116,28 @@ test('connection descriptions fit the small room frames and require all pieces i
   assert.throws(() => assemble()('0.2.short'))
   assert.throws(() => assemble()('0.99.' + 'x'.repeat(3400)))
 })
+
+test('a temporary diagnostic address opens only a data channel without any profile or device permission', async () => {
+  const { diagnosticViewer, diagnosticSource } = await import('../protocol/live.js')
+  const receiver = await diagnosticViewer()
+  assert.deepEqual(Object.keys(receiver.address).sort(), ['box', 'key', 'until', 'v'])
+  const sender = await diagnosticSource(structuredClone(receiver.address))
+  assert.equal(sender.hash, receiver.hash)
+  const host = receiver.start()
+  const guest = sender.start(host.challenge)
+  for (const session of [host, guest]) {
+    assert.equal(session.dataOnly, true)
+    assert.equal(session.channelLabel, 'llap-diagnostic/1')
+  }
+  assert.equal(await host.read(await guest.write()), '')
+  assert.equal(await guest.read(await host.write('offer')), 'offer')
+  assert.equal(await host.read(await guest.write('answer')), 'answer')
+  assert.equal(guest.peer.key, receiver.address.key)
+  assert.equal(guest.peer.box, receiver.address.box)
+  assert.ok(host.complete && guest.complete)
+  assert.ok(!host.peer.owner && !guest.peer.owner)
+  assert.notEqual((await diagnosticViewer()).hash, receiver.hash)
+  await assert.rejects(diagnosticSource({ ...receiver.address, until: Date.now() - 1 }), /expired/)
+  await assert.rejects(diagnosticSource({ ...receiver.address, profile: 'unrelated' }))
+  await assert.rejects(diagnosticSource({ ...receiver.address, until: Date.now() + 86400000 }))
+})

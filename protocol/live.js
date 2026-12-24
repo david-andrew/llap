@@ -7,7 +7,7 @@ import { inspectDevice, checkDelivery } from './pairing.js'
 import { sealEnvelope, unseal } from './envelope.js'
 import { id, binary, signature, string, literal, matches } from './fields.js'
 import { parseJson, utf } from './codec.js'
-import { canon, hash, encode, decode } from './events.js'
+import { canon, hash, encode, decode, identity } from './events.js'
 import { signed, validate, label } from './statement.js'
 
 const signalBytes = 64 * 1024
@@ -133,12 +133,58 @@ export async function approvalSender(net, me, to, code, file) {
   })
 }
 
+// An opt-in troubleshooting address identifies only a temporary receiver.
+// No profile, device grant, network, or user-provided signing key is involved.
+const observationWindow = 60 * 60_000
+export async function diagnosticViewer() {
+  const me = await identity()
+  const address = Object.freeze({
+    v: 1,
+    key: me.id,
+    box: me.box,
+    until: Date.now() + observationWindow,
+  })
+  return diagnosticRoute(me, address, false)
+}
+export async function diagnosticSource(input) {
+  if (!matches(input, { v: literal(1), key: id, box: id, until: Number.isSafeInteger }))
+    throw Error('Use a troubleshooting address from the other screen.')
+  const address = Object.freeze({ ...input })
+  return diagnosticRoute(await identity(), address, true)
+}
+async function diagnosticRoute(me, address, sending) {
+  const hashId = encode(await hash(label('diagnostic.address', address)))
+  const remaining = address.until - Date.now()
+  if (remaining <= 0 || remaining > observationWindow + 60_000)
+    throw Error('This troubleshooting address expired or the clocks differ.')
+  const stop = performance.now() + Math.min(remaining, observationWindow)
+  const valid = () => Date.now() < address.until && performance.now() < stop
+  const target = Object.freeze({ slot: address.key, key: address.key, box: address.box })
+  return Object.freeze({
+    address,
+    sending,
+    valid,
+    hash: hashId,
+    start: (challenge) =>
+      signals(me, sending ? target : null, sending ? challenge : null, {
+        diagnostic: true,
+        request: hashId,
+        valid,
+        resolve: (record) =>
+          record.from !== me.id &&
+          Object.freeze({ slot: record.from, key: record.from, box: record.box }),
+      }),
+  })
+}
+
 // Only ordinary live channels resolve an endpoint through an existing graph.
-// The two enrollment roles bind the request and both public keys instead.
-function signals(me, peer, challenge, { request, valid, resolve }) {
+// Data-only channels bind the specific request and both public keys instead.
+function signals(me, peer, challenge, { request, valid, resolve, diagnostic = false }) {
   const guest = !!peer
-  const purpose = request ? { purpose: 'device-return', v: 1, request } : context
-  const domain = request ? 'device.return' : 'live'
+  const purpose = request
+    ? { purpose: diagnostic ? 'diagnostic' : 'device-return', v: 1, request }
+    : context
+  const domain = diagnostic ? 'diagnostic' : request ? 'device.return' : 'live'
   if (!valid(peer) || (guest ? !id(challenge) : challenge !== null))
     throw Error('Invalid connection request.')
   const first = guest ? challenge : freshNonce()
@@ -217,7 +263,9 @@ function signals(me, peer, challenge, { request, valid, resolve }) {
   }
   return Object.freeze({
     challenge: first,
-    ...(request ? { dataOnly: true, channelLabel: 'llap-device/1' } : {}),
+    ...(request
+      ? { dataOnly: true, channelLabel: diagnostic ? 'llap-diagnostic/1' : 'llap-device/1' }
+      : {}),
     allowed: () => !!peer && valid(peer) && Date.now() < deadline,
     get peer() {
       return peer ?? undefined
