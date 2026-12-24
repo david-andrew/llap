@@ -116,7 +116,7 @@ async function verifyInvitation(data) {
 }
 
 export async function invitation(net, me, roomKey) {
-  if (!canSign(net, me) || !id(roomKey)) throw Error('Use an active device for a one-scan meeting.')
+  if (!canSign(net, me) || !id(roomKey)) throw Error('Use an active device to meet in person.')
   const room = encode(await hash('llap.encounter.room.v1\n' + roomKey))
   const ticket = await verifyInvitation(
     await signed('encounter.invite', me, {
@@ -156,7 +156,7 @@ export function invitationText(ticket) {
     ].join('.')
   )
 }
-const unreadable = () => Error('Use a one-scan invitation from the other screen.')
+const unreadable = () => Error('Use the meeting code on the other screen.')
 async function readDeviceCode(text) {
   const parts = text.slice(deviceInvitationPrefix.length).split('.')
   if (parts.length !== 11) throw unreadable()

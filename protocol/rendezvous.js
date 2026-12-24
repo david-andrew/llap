@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-// Optional WebRTC transport for a Sloppy-compatible room server. Applications
+// Optional WebRTC transport for a compatible room server. Applications
 // choose the service, user consent, ICE servers, limits and reconnection policy.
 import { handshake, permitted, roomFor, slotOf } from './live.js'
 import { encounterHandshake } from './encounter.js'
@@ -115,15 +115,16 @@ async function describe(pc) {
     })
   return pc.localDescription.sdp
 }
-function exchange(auth, guest, options, send, finish) {
+function exchange(auth, guest, options, send, finish, connected) {
   let pc,
     channel,
     active = true,
     busy = false,
     descriptions = false,
+    waiting = false,
     confirmed = !guest
   const reassemble = assemble()
-  const deadline = setTimeout(() => stop('timeout'), 30000)
+  let deadline = setTimeout(() => stop('timeout'), 30000)
   const valid = () => active && auth.allowed() && options.allow(auth.peer)
   function stop(reason) {
     if (!active) return
@@ -138,9 +139,35 @@ function exchange(auth, guest, options, send, finish) {
   function check() {
     if (!valid()) throw Error('No current path.')
   }
+  async function review(peer) {
+    try {
+      if ((await options.waitForCode(peer)) !== true) return stop('unavailable')
+      confirmed = true
+      opened()
+    } catch {
+      stop('unavailable')
+    }
+  }
   function opened() {
-    if (!active || !confirmed || !descriptions || channel.readyState !== 'open') return
+    if (!active || !descriptions || channel.readyState !== 'open') return
     if (!valid()) return stop('unavailable')
+    // Only a fully authenticated meeting may wait for the second screen.
+    // Keep the normal setup deadlines until the data channel actually opens.
+    if (auth.meeting && !waiting && (guest || options.waitForCode)) {
+      waiting = true
+      connected?.()
+      clearTimeout(deadline)
+      const { self, peer } = auth.meeting
+      const left = Math.min(self.expires, peer.expires) - Date.now()
+      if (left <= 0) return stop('timeout')
+      deadline = setTimeout(() => stop('timeout'), Math.min(300000, left))
+      if (!guest) {
+        confirmed = false
+        channel.onmessage = () => stop('invalid')
+        void review(peer)
+      }
+    }
+    if (!confirmed) return
     // The guest keeps its join open until the host has finished the exchange.
     // Otherwise "gone" could race the answer on the signaling connection.
     if (!guest) channel.send('llap-ready')
@@ -265,12 +292,12 @@ function hostRoom(game, room, key, authenticate, options) {
   if (!id(key)) throw Error('Create a local room key first.')
   checkOptions(options)
   const pending = new Map()
-  const finish = (guest, reason) => {
+  const finish = (guest, reason, peer) => {
     if (!pending.delete(guest)) return
     try {
       ws.send('done ' + guest)
     } catch {}
-    if (reason) options.failed?.(reason)
+    if (reason) options.failed?.(reason, peer)
   }
   function close(reason) {
     options.signal?.removeEventListener('abort', cancel)
@@ -293,12 +320,13 @@ function hostRoom(game, room, key, authenticate, options) {
           options.failed?.('busy')
           return
         }
+        const auth = authenticate()
         const entry = exchange(
-          authenticate(),
+          auth,
           false,
           options,
           (packet) => ws.send('invite ' + g + ' ' + packet),
-          (reason) => finish(g, reason),
+          (reason) => finish(g, reason, auth.peer),
         )
         pending.set(g, entry)
         entry.start()
@@ -348,7 +376,14 @@ function joinRoom(game, room, authenticate, options) {
       if (!entry) {
         if (!data?.startsWith('hello.')) return finish('invalid')
         const auth = authenticate(data.slice(6))
-        entry = exchange(auth, true, options, (packet) => ws.send('reply ' + packet), finish)
+        entry = exchange(
+          auth,
+          true,
+          options,
+          (packet) => ws.send('reply ' + packet),
+          finish,
+          () => clearTimeout(timeout),
+        )
         entry.start()
       } else entry.accept(data)
     },
