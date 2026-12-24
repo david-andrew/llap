@@ -292,6 +292,11 @@ test(
   { timeout: 10000 },
   async (t) => {
     const s = await service(t)
+    // Complete signup (including the durable profile write) before starting
+    // the short session. Otherwise the first watch can already be a renewal.
+    const { me, access: signup } = await s.fresh()
+    signup.close()
+    const access = new RelayAccess(s.base, me)
     const login = s.r.access.login
     let calls = 0
     // Shorten just the advertised lifetime of the first local session.
@@ -300,7 +305,6 @@ test(
       if (++calls === 1) result.until = Date.now() + 2000
       return result
     }
-    const { access, me } = await s.fresh()
     const ready = Promise.withResolvers(),
       updated = Promise.withResolvers(),
       paused = Promise.withResolvers()
