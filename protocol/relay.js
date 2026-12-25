@@ -19,6 +19,7 @@ import { relayPages, StoredHistoryError } from './relay-pages.js'
 import { pressure, RelayBusy } from './pressure.js'
 import {
   HistoryLimit,
+  AuthorLimit,
   historyBudget,
   maxSubscribers,
   maxSubmissions,
@@ -43,7 +44,7 @@ export async function relay(file, options) {
       const e = await net.replay(parseJson(String(row.wire)))
       if (e.id !== row.id || row.n !== net.events.size)
         throw Error('Stored event ID or position mismatch.')
-      budget.restore(String(row.wire))
+      budget.restore(String(row.wire), e, row.n)
       pages.record(String(row.wire))
       if (access) pages.compact(e, row.n)
     }
@@ -423,6 +424,8 @@ export async function relay(file, options) {
         res.setHeader('Retry-After', req.method === 'GET' ? '1' : '15')
         return send(503, { code: 'relay-busy', error: err.message })
       }
+      if (err instanceof AuthorLimit)
+        return send(403, { code: 'author-capacity', error: err.message })
       if (err instanceof HistoryLimit)
         return send(503, { code: 'history-capacity', error: err.message })
       if (err instanceof MediaLimit)
@@ -443,6 +446,7 @@ export async function relay(file, options) {
   const app = createServer({ requestTimeout: 30000, headersTimeout: 12000 }, handle)
   app.maxConnections = 320
   class StorageError extends Error {}
+  const linked = (author) => (net.edges.get(author)?.size ?? 0) > 0
   // One publication from one existing signing stream. Stage against the
   // reader's verified prefix. Nothing is durable until the entire set has
   // passed the ordinary fresh-write checks and the SQLite transaction.
@@ -485,7 +489,7 @@ export async function relay(file, options) {
     let inserted = 0
     const event = await net.ingest(input, fresh, (e) => {
       if (access && !access.permits(session, e)) throw Error('Relay access changed while saving.')
-      const change = budget.prepare(net.events.size, [e])
+      const change = budget.prepare(net.events.size, [e], linked)
       health.write(e.body, Buffer.byteLength(change.rows[0]), !!bytes)
       try {
         // The row number is part of the write condition. A second process
@@ -580,7 +584,7 @@ export async function relay(file, options) {
     commitBatch(staged, [...staged.events.values()])
   }
   function commitBatch(staged, records, checkpoint, publication = false) {
-    const change = budget.prepare(net.events.size, records)
+    const change = budget.prepare(net.events.size, records, publication ? linked : undefined)
     db.exec('BEGIN IMMEDIATE')
     try {
       let position = net.events.size

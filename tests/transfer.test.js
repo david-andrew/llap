@@ -6,7 +6,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { identity, encrypt } from '../protocol/events.js'
 import { Network, wireOf } from '../protocol/network.js'
-import { pack, unpack, readTransferText, transferText, merge } from '../protocol/transfer.js'
+import {
+  pack,
+  unpack,
+  readTransferText,
+  transferText,
+  merge,
+  transferBytes,
+} from '../protocol/transfer.js'
+import { TransferLimit } from '../protocol/codec.js'
 
 async function newUser(name, net = new Network()) {
   const user = await identity()
@@ -127,4 +135,33 @@ test('identical sets of confirmations produce identical recheck timestamps after
   assert.deepEqual([...a.checked.entries()].sort(), [...b.checked.entries()].sort())
   assert.equal(a.checked.get(x.id + '/' + y.id), now)
   assert.ok(b.renewed.has(y.id + '/' + x.id))
+})
+
+test('an import that would leave a history too large to share is refused whole', async () => {
+  const { net: mine, user: me } = await newUser('Mira')
+  const { net: theirs, user: other } = await newUser('Junk')
+  const image = 'data:image/jpeg;base64,' + 'A'.repeat(419976)
+  const photo = { type: 'post', text: 'x', topic: '', place: '', image, alt: '' }
+  for (let i = 0; i < 59; i++) await theirs.ingest(await theirs.make(other, photo))
+  // The first file fits beside the local history. A second like it would not.
+  const { next } = await merge(mine, (await unpack(JSON.stringify(await pack(theirs, other)))).net)
+  assert.ok(transferBytes(next) < 24 * 1024 * 1024)
+  await pack(next, me)
+  const more = new Network()
+  const stranger = await identity()
+  await more.ingest(
+    await more.make(stranger, { type: 'profile', name: 'More', bio: '', box: stranger.box }),
+  )
+  await more.ingest(await more.make(stranger, photo))
+  const tip = next.tip
+  await assert.rejects(merge(next, more), TransferLimit)
+  assert.equal(next.tip, tip)
+  await pack(next, me)
+  // A relay view is never packed and keeps following its relay.
+  const { next: view } = await merge(next, more, { bounded: false })
+  assert.equal(view.events.size, next.events.size + 2)
+  await assert.rejects(pack(view, me), /too large/)
+  // A copy that was already past the limit can still receive what it is missing.
+  const { net: third } = await newUser('Late')
+  assert.equal((await merge(view, third)).records.length, 1)
 })

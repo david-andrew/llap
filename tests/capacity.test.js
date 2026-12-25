@@ -10,7 +10,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { relay, reportCapacity } from '../protocol/relay.js'
-import { relaySettings, historyBudget, HistoryLimit } from '../protocol/capacity.js'
+import { relaySettings, historyBudget, HistoryLimit, AuthorLimit } from '../protocol/capacity.js'
+import { grantDevice } from '../protocol/devices.js'
 import { identity, sign } from '../protocol/events.js'
 import { Network, sync, wireOf } from '../protocol/network.js'
 import { TransferLimit } from '../protocol/codec.js'
@@ -246,4 +247,89 @@ test('two writers racing for the last ordinary record cannot exceed the ceiling'
   const stored = site.net.events.get(result.find((r) => r.status === 200).id)
   assert.equal(site.stats().historyBytes, size(wireOf(stored)))
   assert.equal(site.stats().capacityStops, 1)
+})
+
+test('a profile with no link here cannot fill a public relay', async (t) => {
+  const site = await start(t)
+  const stranger = await identity(),
+    a = await identity(),
+    b = await identity()
+  for (const who of [stranger, a, b])
+    assert.equal((await site.send(who, profile(who))).status, 200)
+  const photo = (text) => ({
+    ...post(text),
+    image: 'data:image/jpeg;base64,' + 'A'.repeat(419976),
+    alt: '',
+  })
+  assert.equal((await site.send(stranger, photo('One'))).status, 200)
+  const before = site.net.tip
+  const refused = await site.send(stranger, photo('Two'))
+  assert.equal(refused.status, 403)
+  assert.equal(refused.code, 'author-capacity')
+  assert.equal(site.net.tip, before)
+  assert.ok(site.stats().historyBytes < 512 * 1024)
+  // Unlinking, removals and withdrawals are never held to the allowance.
+  assert.equal((await site.send(stranger, { type: 'cut', to: a.id, block: true })).status, 200)
+  // The same profile continues once it has a link here.
+  for (const [who, other] of [
+    [a, b],
+    [b, a],
+  ])
+    assert.equal((await site.send(who, { type: 'meet', to: other.id, epoch: [] })).status, 200)
+  for (const text of ['One', 'Two', 'Three'])
+    assert.equal((await site.send(a, photo(text))).status, 200)
+  assert.deepEqual([site.stats().authorStops, site.stats().capacityStops], [1, 0])
+
+  const limits = { maxUnlinkedRecords: 3, maxAuthorRecords: 6 }
+  assert.deepEqual(relaySettings({ MAX_UNLINKED_RECORDS: '3', MAX_AUTHOR_RECORDS: '6' }), limits)
+  const small = await start(t, limits)
+  for (const who of [a, b]) await small.send(who, profile(who))
+  for (const text of ['One', 'Two'])
+    assert.equal((await small.send(b, post(text))).status, 200)
+  assert.equal((await small.send(b, post('Three'))).code, 'author-capacity')
+  for (const [who, other] of [
+    [a, b],
+    [b, a],
+  ])
+    assert.equal((await small.send(who, { type: 'meet', to: other.id, epoch: [] })).status, 200)
+  for (const text of ['Three', 'Four'])
+    assert.equal((await small.send(b, post(text))).status, 200)
+  assert.equal((await small.send(b, post('Five'))).code, 'author-capacity')
+  // An invitation-only relay admits its members, so it sets no allowance of its own.
+  const members = historyBudget({ accessOrigin: 'https://relay.example' })
+  const event = { author: a.id, body: post('x') }
+  const open = historyBudget()
+  for (let n = 0; n < 100; n++) members.prepare(n, [event], () => false).commit()
+  for (let n = 0; n < 64; n++) open.prepare(n, [event], () => false).commit()
+  assert.throws(() => open.prepare(64, [event], () => false), AuthorLimit)
+  // Records from a chosen peer or an operator's file count against the relay alone.
+  assert.equal(open.prepare(64, [event]).rows.length, 1)
+})
+
+test('another profile cannot use up the space kept for a revocation', async (t) => {
+  const file = await directory(t)
+  const site = await start(t, { maxRecords: 60 }, file)
+  const victim = await identity(),
+    stranger = await identity(),
+    device = await identity()
+  await site.send(victim, profile(victim))
+  const grant = await site.send(victim, grantDevice(device.id, device.box))
+  await site.send(stranger, profile(stranger))
+  let accepted = 0,
+    last
+  while ((last = await site.send(stranger, { type: 'cut', to: victim.id, block: false })).status === 200)
+    accepted++
+  // Fifty-seven ordinary places, then one of the three held places each.
+  assert.equal(accepted, 55)
+  assert.equal(last.code, 'author-capacity')
+  assert.equal(site.stats().historyStatus, 'reserved')
+  const revoke = { type: 'device', action: 'revoke', grant: grant.id, keep: grant.id }
+  assert.equal((await site.send(victim, revoke)).status, 200)
+  assert.equal(site.net.devices.get(grant.id).state, 'revoked')
+  assert.equal((await site.send(victim, { type: 'cut', to: stranger.id, block: true })).code, 'author-capacity')
+  // The same shares hold after a restart.
+  await site.stop()
+  const again = await start(t, { maxRecords: 60 }, file)
+  assert.equal((await again.send(stranger, { type: 'cut', to: victim.id, block: true })).status, 403)
+  assert.equal(again.net.events.size, 59)
 })

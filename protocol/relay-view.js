@@ -67,7 +67,7 @@ export class RelayView {
   }
   async #stage(local, remote, order) {
     const before = local.tip
-    const { next } = await merge(local, remote)
+    const { next } = await merge(local, remote, { bounded: false })
     if (before !== local.tip) changed()
     if (next.events.size !== remote.events.size) missing()
     const tip = remote.tip

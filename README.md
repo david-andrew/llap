@@ -133,12 +133,14 @@ The two limits shown are the defaults. A report contains `type: "llap.relay.v1"`
 
 * **open** means the signed log is below 80% of both limits.
 * **review** means at least one is 80% full. Check available disk and memory, browser storage, growth in `capacityStops`, peak subscribers against `maxSubscribers`, and peak simultaneous submissions against `maxSubmissions`.
-* **reserved** means only cuts (including blocks), device revocations, post or reply removals and report withdrawals can use the remaining space. Each ceiling reserves 5% rounded down. A large write can hit a limit earlier. A pull is one transaction, so an earlier ordinary record can also hold up a later cut.
+* **reserved** means only cuts (including blocks), device revocations, post or reply removals and report withdrawals can use the remaining space. Each ceiling reserves 5% rounded down. A large write can hit a limit earlier. A pull is one transaction, so an earlier ordinary record can also hold up a later cut. Each profile can use an equal part of the reserved space, so one profile cannot spend the room another needs to revoke a device.
 * **full** means the log reached a hard limit. No new records fit. Known IDs remain readable and retries of stored records return the same receipt. Never delete a prefix to make room.
 
 History bytes count the UTF-8 text of stored signed records. Leave extra room for indexes, peer references, backups, SQLite files and private browser data. The reserve can run out. It cannot ensure delivery. Back up the database and check the needs of all readers before raising a limit. A larger deployment needs a plan for initial synchronization and memory use. Lowering a ceiling keeps existing records intact. A repeat pull will resume at its last committed checkpoint after you provide enough space.
 
-The programmatic equivalent is `relay(file, {maxRecords, maxHistoryBytes})`. The optional report counters reset on restart, while stored record counts and bytes are reconstructed. See the [relay format](docs/protocol.md#transport).
+A public relay also gives a profile with no completed link there a small allowance of 64 records and 512 KiB, so one new key cannot fill the log. Change it with `MAX_UNLINKED_RECORDS` and `MAX_UNLINKED_BYTES`. `MAX_AUTHOR_RECORDS` and `MAX_AUTHOR_BYTES` limit every profile’s share and are off by default. An invitation-only relay applies an allowance only when you set one. Cuts, revocations, removals and report withdrawals never count. A refused write returns 403 with code `author-capacity` and adds to `authorStops`. These allowances bound one key. They do not stop someone who creates many.
+
+The programmatic equivalent is `relay(file, {maxRecords, maxHistoryBytes, maxUnlinkedRecords, maxUnlinkedBytes, maxAuthorRecords, maxAuthorBytes})`. The optional report counters reset on restart, while stored record counts and bytes are reconstructed. See the [relay format](docs/protocol.md#transport).
 
 ### How a busy host protects chat
 
