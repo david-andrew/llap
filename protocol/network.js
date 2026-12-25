@@ -54,6 +54,7 @@ export class Network {
   votes = new Map()
   removed = new Set()
   messages = new Set()
+  envelopes = new Map()
   copy() {
     const next = new Network()
     next.checkpoints = [...this.checkpoints]
@@ -76,6 +77,7 @@ export class Network {
     next.votes = new Map(this.votes)
     next.removed = new Set(this.removed)
     next.messages = new Set(this.messages)
+    next.envelopes = new Map(this.envelopes)
     return next
   }
   replace(next) {
@@ -117,6 +119,34 @@ export class Network {
   }
   canMessage(from, to) {
     return from !== to && this.paths(from).has(to) && this.paths(to).has(from)
+  }
+  // A reply to an intermediary cannot reopen an inaccessible root thread.
+  threadOpen(author, target) {
+    for (let ancestor = target; ancestor; ) {
+      if (
+        (ancestor.author !== author && !this.canMessage(author, ancestor.author)) ||
+        this.removed.has(ancestor.id) ||
+        this.archived.has(ancestor.id) ||
+        this.withdrawn.has(ancestor.id) ||
+        this.forks.has(ancestor.author)
+      )
+        return false
+      ancestor = ancestor.body.type === 'reply' ? this.events.get(ancestor.body.parent) : undefined
+    }
+    return true
+  }
+  // Replay keeps a reply or vote whatever the graph looked like when it
+  // arrived. Ask again when showing one, so copies of the same records agree.
+  shows(e) {
+    const target = this.events.get(e.body.parent)
+    return (
+      this.events.get(e.id) === e &&
+      !this.archived.has(e.id) &&
+      !this.withdrawn.has(e.id) &&
+      !this.forks.has(e.author) &&
+      !!target &&
+      this.threadOpen(e.author, target)
+    )
   }
   concerns(root, subject) {
     const paths = this.paths(root, subject),
@@ -221,8 +251,25 @@ export class Network {
         else if (conflict) retire(this, event.grant, event.grant, 'conflict')
         else if (!disabled) this.advance(event)
       } else this.apply(event, code)
+      if (event.body.type === 'mail') this.seal(event)
       this.checkpoints.push(checkpoint)
       return event
+    }
+  }
+  // One envelope key signed twice, perhaps once on each of two streams, is
+  // one message. Every copy keeps the same record whichever arrived first.
+  seal(e) {
+    const key = e.author + '/' + e.body.box.ephemeral
+    const ids = Object.freeze([...(this.envelopes.get(key) ?? []), e.id])
+    this.envelopes.set(key, ids)
+    if (ids.length > 1) this.settle(ids)
+  }
+  settle(ids) {
+    if (this.forks.has(this.events.get(ids[0]).author)) return
+    const live = ids.filter((id) => !this.withdrawn.has(id)).sort()
+    for (const id of ids) {
+      if (id === live[0] || this.withdrawn.has(id)) this.archived.delete(id)
+      else this.archived.add(id)
     }
   }
   quarantine(e) {
@@ -244,18 +291,20 @@ export class Network {
       throw new HistoryConflict('This profile changed. Refresh and try again.')
     if (!this.people.has(a) && b.type !== 'profile') throw Error('Create your profile first.')
     if (b.type === 'device') checkControl(this, e, historical)
+    // Paths are a rule for new records. A stored record keeps its place
+    // whatever order two copies met in, and each view checks paths again.
     if (b.type === 'mail') {
       validateMail(this, e, historical)
-      if (!this.canConverse(b.members))
+      if (!historical && !this.canConverse(b.members))
         throw new Superseded('Every participant needs a current path to every other participant.')
-      if (this.messages.has('mail/' + a + '/' + b.box.ephemeral))
+      if (!historical && this.envelopes.has(a + '/' + b.box.ephemeral))
         throw Error('Message already sent.')
     }
     if ('to' in b) {
       if (!this.people.has(b.to) || b.to === a) throw Error('Choose another person with a profile.')
-      if (b.type === 'dm' && !this.canMessage(a, b.to))
+      if (b.type === 'dm' && !historical && !this.canMessage(a, b.to))
         throw new Superseded('You need a path to each other to message.')
-      if (b.type === 'report' && b.reason && !this.paths(a).has(b.to))
+      if (b.type === 'report' && b.reason && !historical && !this.paths(a).has(b.to))
         throw new Superseded('You’re no longer connected.')
     }
     if ('parent' in b) {
@@ -264,21 +313,8 @@ export class Network {
         throw Error('Cannot find that post or reply.')
       if (b.type === 'remove') {
         if (target.author !== a) throw Error('Only the author can remove this.')
-      } else {
-        // A reply to an intermediary cannot reopen an inaccessible root thread.
-        let ancestor = target
-        while (ancestor) {
-          if (
-            (ancestor.author !== a && !this.canMessage(a, ancestor.author)) ||
-            this.removed.has(ancestor.id) ||
-            this.archived.has(ancestor.id) ||
-            this.withdrawn.has(ancestor.id)
-          )
-            throw new Superseded('This conversation is unavailable.')
-          ancestor =
-            ancestor.body.type === 'reply' ? this.events.get(ancestor.body.parent) : undefined
-        }
-      }
+      } else if (!historical && !this.threadOpen(a, target))
+        throw new Superseded('This conversation is unavailable.')
     }
     if (b.type === 'profile') {
       const old = this.people.get(a)
@@ -368,6 +404,7 @@ export class Network {
     ])
       index.clear()
     for (const adj of this.edges.values()) adj.clear()
+    for (const ids of this.envelopes.values()) if (ids.length > 1) this.settle(ids)
     for (const e of this.activeEvents()) {
       const b = e.body
       if (
@@ -425,9 +462,6 @@ export class Network {
         this.messages.add(stamp)
         break
       }
-      case 'mail':
-        this.messages.add('mail/' + a + '/' + b.box.ephemeral)
-        break
     }
     this.events.set(e.id, e)
     this.advance(e)

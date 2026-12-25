@@ -89,11 +89,11 @@ Fields below are required unless marked optional. Text lengths count UTF-16 code
 | report | to, reason | Suspected bot, Spam, Harassment, Impersonation, or null to withdraw. One current report per author/subject. Require a path for new reports |
 | app | namespace, data 1–4096 | Namespace matches `^[a-z][a-z0-9.-]{1,79}$`. Parse only recognized schemas and never execute downloaded code |
 | device | action, grant fields or checkpoint | Primary key only. See additional signing devices below |
-| mail | members, box | A direct or group message or letter. All participants must have mutual reachability |
+| mail | members, box | A direct or group message or letter. All participants must have mutual reachability when it is sent and whenever it is opened |
 | dm | to, iv, cipher | Require current reachability in both directions. Reject reused IV for this sender and recipient |
 | post | text 1–4000, topic 0–40, place 0–80, optional image and alt | Optional JPEG data URL ≤420,000 characters. Alt text ≤200 |
-| reply | parent, text 1–2000 | All ancestors must be visible and mutually reachable |
-| vote | parent, value | Replace previous vote with −1, 0 or 1 on an available post or reply |
+| reply | parent, text 1–2000 | All ancestors must be visible and mutually reachable when it is sent and whenever it is shown |
+| vote | parent, value | Replace previous vote with −1, 0 or 1 on an available post or reply. Count it under the same condition as a reply |
 | remove | parent | Original author marks a post or reply as hidden. It remains in history |
 
 Social records are a reference application vocabulary. A graph-only client must still verify, advance and retain author heads for all event types. A signed extension namespace does not authenticate a publisher as an official representative of a domain.
@@ -114,7 +114,7 @@ Social records are a reference application vocabulary. A graph-only client must 
 | messages | Eligible unordered pairs of profiles for a new direct message, smaller name first, such as AB. Always include this list, even when empty |
 | grants | Each device grant on an unfrozen primary stream maps to its state (`active`, `conflict` or `revoked`) and current device head in that order. The head can be the grant itself |
 | frozen | Profiles suspended after a primary conflict |
-| archived | Signed primary conflicts and historical records that had already lost their context on arrival |
+| archived | Signed primary conflicts, meets for an earlier cut epoch or a blocked pair, and repeats of an envelope key |
 | withdrawn | Device records outside the accepted prefix, including those on an archived grant |
 | concerns | A's visible reporters about C, mapped to their individual weights. Include zero when A needs C to reach the reporter. Omit unreachable reporters and withdrawn reports |
 | refused | The name of the rejected extra record, present only if `refuse` was supplied and rejected |
@@ -527,7 +527,7 @@ For **device words**, use SHA-256 of UTF-8 `llap.device.compare.v1`, LF and the 
 Use standard [Web Crypto](https://www.w3.org/TR/WebCryptoAPI/) operations. This experimental combination requires independent review. Domain labels below mean UTF-8 of the literal label, one LF, and the canonical JSON value. Binary fields are unpadded base64url. Generate fresh keys and randomness for every envelope.
 
 1. Generate an ephemeral X25519 key pair, random 32-byte salt, random 12-byte iv and a random AES-256-GCM content key. Set ephemeral to the raw public key. Form header `{context,ephemeral,salt,iv}`.
-2. Include one slot per recipient key. For a new mail record use every member's primary ID with its profile box key, plus every active grant ID with its device box key. Sort unique slots by ASCII. A new record must use the exact current set. Replaying an older message requires all primary slots and only known grants of roster members, including the sender's grant if delegated. Refuse reuse of an author's envelope public key.
+2. Include one slot per recipient key. For a new mail record use every member's primary ID with its profile box key, plus every active grant ID with its device box key. Sort unique slots by ASCII. A new record must use the exact current set. Replaying an older message requires all primary slots and only known grants of roster members, including the sender's grant if delegated. Refuse a new record that reuses one of its author's envelope public keys. Historical records by one author that share an envelope key can arrive from two of that author's signing streams, each valid alone. They are one message. Keep the record with the smallest ASCII event ID among those not withdrawn by a device checkpoint or conflict, archive the others, and decide again whenever a revocation or conflict changes which records are withdrawn. Never fail a merge or a refresh for this. Every copy then keeps the same record whichever arrived first.
 3. For each slot compute X25519 with the ephemeral private key and that recipient's message public key. Use the resulting 32 bytes as HKDF-SHA-256 input, the envelope salt and the label `llap.wrap.v1` with `{header,slot}` as info. Derive a 256-bit AES-KW key. Use [AES key wrap](https://www.rfc-editor.org/rfc/rfc3394) on the raw content key. Each item of keys is `{slot,wrapped}` with 40 wrapped bytes.
 4. Encrypt the plaintext with the content key, iv and 128-bit authentication tag. Use the label `llap.envelope.v1` with `{context,ephemeral,salt,iv,keys}` as additional authenticated data. The box is `{ephemeral,salt,iv,keys,cipher}`. Append the authentication tag to the ciphertext in cipher. Authenticate the enclosing signed record and current permission before use.
 5. Recipients use their own slot, private message key and ephemeral public key to derive the same wrapping key, unwrap and authenticate the message. A missing slot means that device was absent when the message was sealed. An already-authorized device can explicitly deliver a historical content key to another device of that same profile inside an authenticated encrypted transfer. Never send those keys as public events.
@@ -651,7 +651,17 @@ Files carry plain JSON. Text and QR transfers use `llap:transfer:1:` followed by
 
 Validate the container signature and record count. Independently verify and replay every event into a fresh graph. Reject missing ancestors, duplicate records, wrong senders, altered tips and unsupported formats. Merge only missing records in the order supplied into a staged copy. Keep local records the other party lacks. A failed import must leave the previous view intact. Use a conditional durable write against the previous local tip before publishing the new view. Relay pulls also stage the complete batch before a single SQLite transaction.
 
-Fresh submissions use `Network.ingest(wire, true)`. `Network.replay` is for historical streams. Both verify the same signatures. Replication can encounter an interaction that no longer has a path, a removed parent, or an older meeting after a cut. Preserve the signed bytes to continue that author's chain and mark the record archived. Do not deliver archived messages or show archived content. Applications iterate `activeEvents()` and still check current paths. Concurrent interactions may be hidden on one replica. History preservation does not imply identical content delivery.
+Fresh submissions use `Network.ingest(wire, true)`. `Network.replay` is for historical streams. Both verify the same signatures. What a replica shows must follow from the set of records it holds, never from the order in which they arrived. A file, a relay or a peer can choose that order.
+
+Path requirements therefore apply to new records only. A relay or a signing client refuses a new report, message, reply or vote whose author lacks the required path. A historical record of those types keeps its place whatever the graph looked like when it arrived, and every view checks the current graph instead:
+
+* Count a report only from a reporter the viewer reaches, as described under [view and reporting policy](#view-and-reporting-policy).
+* Open a message only while every roster member reaches every other.
+* Show a reply or a vote only while its author and the author of every ancestor reach each other, and no ancestor is removed, withdrawn or frozen. The reference check is `Network.shows(event)`.
+
+Archive only what the records alone show can never take effect: a meet signed for an earlier cut epoch or for a blocked pair, a signed primary conflict, and a repeated envelope key as described under [envelopes](#envelopes). Preserve the signed bytes so that author's chain continues. Do not deliver archived messages or show archived content. Applications iterate `activeEvents()` and still check current paths.
+
+Readers before this rule archived a report, message, reply or vote that arrived ahead of its path, for good. A copy written by one of them needs no conversion. It replays its stored records under this rule and shows them when the current graph allows. Checkpoints cover record IDs only and do not change.
 
 Within one pair and cut epoch, process confirmations in ascending order by signed time then ASCII event ID. A new statement replaces the same side's unmatched half. Consume both sides once when their times differ by less than ten minutes. Clear the pending halves and check-in history when either side cuts. Two valid signatures by the same author over different successors of a known predecessor, including two genesis profiles, are evidence of a fork. On historic import, quarantine that author, retain the evidence and stop trusting or routing through that key. Do not choose the newest timestamp to resolve it. A stale online submission returns 409 instead of publishing a fork. Never let a record referring to another user's predecessor suspend that other user.
 

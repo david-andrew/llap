@@ -84,8 +84,8 @@ test('an offline unlink outranks an earlier confirmation, without dropping later
     assert.equal(view.forks.size, 0)
   }
   assert.ok(a.archived.has(stale.id))
-  assert.ok(a.archived.has(dm.id))
-  assert.ok(![...a.activeEvents()].some((e) => e.id === dm.id))
+  // The message keeps its place on both copies. Neither can deliver it.
+  for (const view of [a, b]) assert.equal(view.archived.has(dm.id), false)
   const restored = (await unpack(JSON.stringify(await pack(a, alice)))).net
   assert.deepEqual(restored.archived, a.archived)
   assert.equal(restored.canMessage(alice.id, bob.id), false)
