@@ -45,6 +45,8 @@ node --test --test-concurrency=1 tests/*.test.js
 node protocol/relay.js
 ```
 
+To confirm that browsers give the same answers as Node for unusual keys and signatures, run `node tests/signature-browsers.mjs chromium=PATH firefox=PATH` with the paths of headless browser binaries. See [signature validity](docs/protocol.md#signature-validity).
+
 The server listens on http://127.0.0.1:3020. SQLite stores signed events in `data/relay.sqlite`. Use a separate database for each process. Change `HOST`, `PORT` or `DB` as needed. Use a trusted HTTPS reverse proxy for other devices. Leave response buffering off for the event stream.
 
 The optional relay’s `stats()` method returns local counters for memory, accepted and rejected requests, log size, open event streams and active submissions. It never returns people, messages or client addresses. The HTTP service does not publish these counters. The submission limit uses the socket address. Put a per-client rate limit on a reverse proxy and remember that upstream connections from one proxy share a budget.

@@ -3,7 +3,7 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import { matches, id, signature, instant, string, literal } from './fields.js'
-import { canon, decode, encode, utf } from './events.js'
+import { canon, decode, encode, utf, verifyBytes } from './events.js'
 
 export function validOrigin(value) {
   if (!string(240)(value)) return false
@@ -56,8 +56,7 @@ export function challenge(origin) {
   let consumed = false
   async function verify(input) {
     const { id, sig } = matchingProof(request, input)
-    const pub = await crypto.subtle.importKey('raw', decode(id), 'Ed25519', false, ['verify'])
-    if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), message(request, id))))
+    if (!(await verifyBytes(id, sig, message(request, id))))
       throw Error('Could not verify account control.')
     readRequest(request)
     if (consumed) throw Error('Already used.')

@@ -102,7 +102,8 @@ async function records() {
       body,
     )
   const ids = new Map()
-  let count = 0
+  let count = 0,
+    refused = 0
   const check = async (wire, id) => {
     assert.equal((await verify(wire)).id, id)
     const result = record(wire)
@@ -112,6 +113,15 @@ async function records() {
     return result.stdout.trim()
   }
   for (const [i, wire] of early.events.entries()) await check(wire, early.ids[i])
+  // Both readers give the same answer for unusual keys and signature halves.
+  for (const { name, valid, wire } of early.signatures) {
+    if (valid) await check(wire, (await verify(wire)).id)
+    else {
+      await assert.rejects(verify(wire), name)
+      assert.equal(record(wire).status, 1, name)
+      refused++
+    }
+  }
   for (const [name, { wire, id }] of Object.entries(examples.records))
     ids.set(name, await check(wire, id))
   for (const { replay, expect } of examples.cases) {
@@ -158,7 +168,14 @@ async function records() {
     assert.equal(result.stdout, '')
     assert.equal(result.stderr, '')
   }
-  return count + ' signed records, ' + examples.cases.length + ' log checkpoints'
+  return (
+    count +
+    ' signed records, ' +
+    refused +
+    ' refused signatures, ' +
+    examples.cases.length +
+    ' log checkpoints'
+  )
 }
 
 async function checks() {

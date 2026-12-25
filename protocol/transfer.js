@@ -4,7 +4,7 @@
 
 import { matches, literal, id, signature } from './fields.js'
 import { maxBundleBytes, maxBatch, parseJson, readBounded, utf } from './codec.js'
-import { canon, decode, encode } from './events.js'
+import { canon, decode, encode, verifyBytes } from './events.js'
 import { Network, wireOf } from './network.js'
 import { currentDevice, canSign } from './devices.js'
 
@@ -50,10 +50,7 @@ export async function unpack(raw) {
   if (!matches(parsed, shape(parsed))) throw Error('Choose a signed LLAP transfer file.')
   const { events, signature, ...h } = parsed
   if (events.length !== h.records) throw Error('Incomplete network transfer.')
-  const key = await crypto.subtle.importKey('raw', decode(h.device ?? h.sender), 'Ed25519', false, [
-    'verify',
-  ])
-  if (!(await crypto.subtle.verify('Ed25519', key, decode(signature), message(h))))
+  if (!(await verifyBytes(h.device ?? h.sender, signature, message(h))))
     throw Error('Could not verify the sender of this transfer.')
   const net = new Network()
   for (const w of events) await net.replay(w)

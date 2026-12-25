@@ -243,7 +243,7 @@ export class Network {
     if (e.v === 1 && (this.forks.has(a) || (this.heads.get(a) ?? null) !== e.prev))
       throw new HistoryConflict('This profile changed. Refresh and try again.')
     if (!this.people.has(a) && b.type !== 'profile') throw Error('Create your profile first.')
-    if (b.type === 'device') checkControl(this, e)
+    if (b.type === 'device') checkControl(this, e, historical)
     if (b.type === 'mail') {
       validateMail(this, e, historical)
       if (!this.canConverse(b.members))

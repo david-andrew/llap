@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-import { canon, utf, encode, decode, hash } from './events.js'
+import { canon, utf, encode, decode, hash, verifyBytes } from './events.js'
 import { literal, matches, id, instant, signature } from './fields.js'
 import { parseJson, readResponse } from './codec.js'
 import { storageDays, storedCipher } from './media.js'
@@ -112,9 +112,8 @@ export async function checkRelayAnswer(proof, expected, key) {
   )
     throw invalid()
   const { sig, ...data } = proof
-  const pub = await crypto.subtle.importKey('raw', decode(key), 'Ed25519', false, ['verify'])
   if (
-    !(await crypto.subtle.verify('Ed25519', pub, decode(sig), message(data))) ||
+    !(await verifyBytes(key, sig, message(data))) ||
     expected.until <= Date.now()
   )
     throw invalid()

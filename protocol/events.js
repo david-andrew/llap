@@ -3,7 +3,14 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import { utf } from './codec.js'
-import { checkEvent, id as validID, encode, decode } from './fields.js'
+import {
+  checkEvent,
+  id as validID,
+  encode,
+  decode,
+  strictPoint,
+  strictSignature,
+} from './fields.js'
 export { utf } from './codec.js'
 export { encode, decode, reasons } from './fields.js'
 export function canon(value) {
@@ -74,19 +81,31 @@ export async function sign(who, prev, body, time = Date.now()) {
 // Reuse only the public verification handle. Every signed statement still
 // passes the full shape, encoding and signature checks, including repeats.
 const publicKeys = new Map()
-export async function verify(input) {
-  const parsed = checkEvent(input, true)
-  const { sig, ...data } = parsed
-  const key = data.device ?? data.author
+// The one signature check for events, transfers, requests and statements.
+// Encodings a platform library might accept or refuse never reach it.
+export async function verifyBytes(key, signature, message) {
+  const point = decode(key),
+    sig = decode(signature)
+  if (!strictPoint(point) || !strictSignature(sig)) return false
   const known = publicKeys.get(key)
-  const pub =
-    known ?? (await crypto.subtle.importKey('raw', decode(key), 'Ed25519', false, ['verify']))
-  if (!(await crypto.subtle.verify('Ed25519', pub, decode(sig), bytes(data))))
-    throw Error('Signature could not be verified.')
+  let pub = known
+  try {
+    pub ??= await crypto.subtle.importKey('raw', point, 'Ed25519', false, ['verify'])
+    if (!(await crypto.subtle.verify('Ed25519', pub, sig, message))) return false
+  } catch {
+    return false
+  }
   if (!known && !publicKeys.has(key)) {
     if (publicKeys.size >= 128) publicKeys.delete(publicKeys.keys().next().value)
     publicKeys.set(key, pub)
   }
+  return true
+}
+export async function verify(input) {
+  const parsed = checkEvent(input, true)
+  const { sig, ...data } = parsed
+  if (!(await verifyBytes(data.device ?? data.author, sig, bytes(data))))
+    throw Error('Signature could not be verified.')
   const id = encode(await hash(canon(parsed)))
   if (data.body.type === 'meet') Object.freeze(data.body.epoch)
   if (data.body.type === 'mail') {

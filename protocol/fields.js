@@ -65,6 +65,42 @@ export const binary =
   }
 export const id = binary(32)
 export const signature = binary(64)
+
+// Ed25519 libraries disagree on exactly these inputs, so they never reach one.
+// A public key and the R half of a signature must be the one canonical spelling
+// of a point outside the eight-element subgroup, and S must be below the order.
+const order = [
+  0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+]
+const smallOrder = new Set([
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA',
+  'AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA',
+  'JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_AU',
+  'JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_IU',
+  'xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o',
+  'xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA_o',
+  '7P________________________________________8',
+  '7P_______________________________________38',
+])
+export function strictPoint(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 32) return false
+  // The field prime is 2^255 - 19. A larger y repeats a smaller one.
+  let high = (bytes[31] & 127) === 127 && bytes[0] >= 0xed
+  for (let i = 1; high && i < 31; i++) high = bytes[i] === 255
+  return !high && !smallOrder.has(encode(bytes))
+}
+export function strictSignature(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 64) return false
+  for (let i = 31; ; i--) {
+    if (i < 0 || bytes[32 + i] > order[i]) return false
+    if (bytes[32 + i] < order[i]) break
+  }
+  return strictPoint(bytes.subarray(0, 32))
+}
+export const signingKey = (value) => id(value) && strictPoint(decode(value))
 export function sortedKeys(list, min, max, get) {
   if (!Array.isArray(list) || list.length < min || list.length > max) return false
   for (let i = 0; i < list.length; i++) {

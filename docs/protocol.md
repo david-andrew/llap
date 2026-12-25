@@ -48,11 +48,36 @@ Send a single UTF-8 JSON object with exactly the following fields. All IDs, publ
 | prev | Author's last accepted event ID, or null for their first profile |
 | time | Nonnegative safe integer, milliseconds since Unix epoch |
 | body | One strict object from the table below |
-| sig | 64-byte Ed25519 signature |
+| sig | 64-byte Ed25519 signature that passes the [validity rule](#signature-validity) |
 
 Canonicalize recursively. Sort object keys in ascending UTF-16 code unit order. Use JSON.stringify escaping and number spelling. Preserve array order. No whitespace. Do not normalize strings. Version 1 allows only fixed ASCII field names, integers, strings, booleans, null and the specified array. Extension data is an opaque string. Reject extra fields, lone UTF-16 surrogates in signed text and negative zero. Reject duplicate keys, including keys spelled with JSON escapes. The relay and transfer reader reject malformed UTF-8 and nesting beyond twelve levels.
 
-Sign the bytes of the ASCII prefix `llap.event.v1` plus one LF byte followed by the canonical UTF-8 object without sig. The event ID is SHA-256 of the canonical signed wire object including sig. Never include the computed ID in the wire object. Verify signatures and all transitions on the reading client as well as the relay. The [signed examples](vectors.json) are public test records with no private material.
+Sign the bytes of the ASCII prefix `llap.event.v1` plus one LF byte followed by the canonical UTF-8 object without sig. The event ID is SHA-256 of the canonical signed wire object including sig. Never include the computed ID in the wire object. Verify signatures by the [rule below](#signature-validity) and all transitions on the reading client as well as the relay. The [signed examples](vectors.json) are public test records with no private material.
+
+### Signature validity
+
+Every reader must give the same answer for the same key, signature and message. Libraries differ on unusual inputs, so apply this rule before calling one, and to every signature in this document: events, transfers, service requests, proofs and other signed statements.
+
+1. The public key and the first 32 signature bytes R are each a 32-byte little-endian encoding of y with the sign of x in the top bit. Reject either one when y, with the top bit cleared, is 2^255 − 19 or more, or when the 32 bytes equal one of the ten encodings below. Eight are the points whose order divides 8. Two spell x = 0 with the sign bit set.
+2. Read the last 32 signature bytes as a little-endian integer S. Reject S greater than or equal to L = 2^252 + 27742317777372353535851937790883648493.
+3. Let k be SHA-512 of R, the key and the message, read as a little-endian integer and reduced modulo L. Accept only if the encoding of [S]B − [k]A equals the bytes of R, where A is the decoded key and B the standard base point. Do not multiply by the cofactor. A key that is not a valid curve point fails.
+
+```
+0000000000000000000000000000000000000000000000000000000000000000
+0000000000000000000000000000000000000000000000000000000000000080
+0100000000000000000000000000000000000000000000000000000000000000
+0100000000000000000000000000000000000000000000000000000000000080
+26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05
+26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85
+c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a
+c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa
+ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f
+ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+```
+
+Steps 1 and 2 are byte comparisons. With them in place, Chromium, Firefox, Node and OpenSSL agree on step 3 for every case in `signatures` of the [signed examples](vectors.json). Each case is a whole profile record with `name`, `valid` and `wire`. A reader passes when it accepts exactly the cases marked valid. Two cases use a key with a small-order component, which no honest key generator produces. They fix the answer where a library that multiplies by the cofactor, or that skips the reduction of k, would differ. Such a library needs its own check of the equation in step 3.
+
+A key and signature made by an ordinary Ed25519 implementation always pass steps 1 and 2, so this rule leaves every honestly signed record valid. A new device grant must name a key that passes step 1. A stored grant of a key that fails it stays in history and can never authorize a record.
 
 Fields below are required unless marked optional. Text lengths count UTF-16 code units. Targets are profile IDs and cannot be the author. Parent values are event IDs. The first accepted profile establishes an author. An exact duplicate event is a no-op. Each other event must extend that author's current tip.
 

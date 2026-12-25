@@ -58,5 +58,245 @@
     "K7-vN88luLEUFqLHShYe2zcj0rPoLlLyVSdSliE8b1s",
     "Y7S6H9dak9uZ420zW75zqhQcunNaafosc69suKdHnWY",
     "rY7VI8jLlWH09wMMZZZzYKcMmZxioJijJkCylaPLbs4"
+  ],
+  "signatures": [
+    {
+      "name": "ordinary key and signature",
+      "valid": true,
+      "wire": {
+        "v": 1,
+        "author": "YUhetiTZeGcAzniIj7b0dVkfAFZ76OVz6YKbffH5Gs0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "ordinary key and signature",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "fbDckiLzwYNFfd3kxwjejl6mvz1cRATMoUsycpoFwyppzicqWrcOJQMgfr3dFHKZWFtvqhP2Llcv9grYSDpNCw"
+      }
+    },
+    {
+      "name": "S raised by the group order",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "YUhetiTZeGcAzniIj7b0dVkfAFZ76OVz6YKbffH5Gs0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "S raised by the group order",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "fbDckiLzwYNFfd3kxwjejl6mvz1cRATMoUsycpoFwyo9u0csk3T1XYKT6VpnFoxvhlx2ToASOxINL8U9UGfKGA"
+      }
+    },
+    {
+      "name": "signature of a different record",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "YUhetiTZeGcAzniIj7b0dVkfAFZ76OVz6YKbffH5Gs0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "signature of a different record",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "fbDckiLzwYNFfd3kxwjejl6mvz1cRATMoUsycpoFwyovQDn-rHEkEEz_wdDtU26QDYywYNVa81CD7k38xDeSAg"
+      }
+    },
+    {
+      "name": "identity key, identity R and zero S",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "identity key, identity R and zero S",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "name": "key of order 8",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "key of order 8",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "uGJAn7XExBI98qv3RiuI8EGtNt1oZM6HL9VHK-NjxbEHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "name": "key of order 2",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "7P_______________________________________38",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "key of order 2",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "7ch21oMf0hBdC0OJyi4oMWZGkokUbizgb67-mLIlSN8FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "name": "identity R with an ordinary key",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "YUhetiTZeGcAzniIj7b0dVkfAFZ76OVz6YKbffH5Gs0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "identity R with an ordinary key",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADqQyr6HfrCoxWEskSj4WikYNm6QYqibfpdFMwMOT_cBQ"
+      }
+    },
+    {
+      "name": "identity key spelled as p plus 1",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "7v_______________________________________38",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "identity key spelled as p plus 1",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "name": "identity R spelled as p plus 1",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "YUhetiTZeGcAzniIj7b0dVkfAFZ76OVz6YKbffH5Gs0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "identity R spelled as p plus 1",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "7v_______________________________________3_JBeISY4SjAE1lgolLxcfGKSRPNT9DY7Ts4DgAkREPBw"
+      }
+    },
+    {
+      "name": "identity key with the sign bit set",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "identity key with the sign bit set",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "name": "identity R with the sign bit set",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "YUhetiTZeGcAzniIj7b0dVkfAFZ76OVz6YKbffH5Gs0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "identity R with the sign bit set",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDmOHPQrt7ZW61iQGg-ZiRcQ6cuKap34Suwy3FYMOtcBg"
+      }
+    },
+    {
+      "name": "mixed-order key that satisfies the equation",
+      "valid": true,
+      "wire": {
+        "v": 1,
+        "author": "wHG3cZhwrOvoJXwJB0o3_u8PfqyK28LS0rbunQu7ir0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "mixed-order key that satisfies the equation",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "fbDckiLzwYNFfd3kxwjejl6mvz1cRATMoUsycpoFwyrSywNDF-SLQpWObvvxsYpWa1SmGaCokL5x6gfLHQU_Cw"
+      }
+    },
+    {
+      "name": "mixed-order key that needs the cofactor",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "wHG3cZhwrOvoJXwJB0o3_u8PfqyK28LS0rbunQu7ir0",
+        "prev": null,
+        "time": 1700000000000,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "mixed-order key that needs the cofactor",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "fbDckiLzwYNFfd3kxwjejl6mvz1cRATMoUsycpoFwyqSLm2SQobwS-jPcZTYF_2wK5eQunD-Gsa78EVRhTY3Aw"
+      }
+    },
+    {
+      "name": "R of order 8 with a mixed-order key",
+      "valid": false,
+      "wire": {
+        "v": 1,
+        "author": "wHG3cZhwrOvoJXwJB0o3_u8PfqyK28LS0rbunQu7ir0",
+        "prev": null,
+        "time": 1700000000028,
+        "body": {
+          "type": "profile",
+          "name": "Signature case",
+          "bio": "R of order 8 with a mixed-order key",
+          "box": "r8cFVYdN8H2oGJYfwqxXY9BHXg-NktD8ZXZgUD4DgJM"
+        },
+        "sig": "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3qeieZoU72JkdPyZYuGk20Y-8n9vXp_7aG4mMt8ysOcDA"
+      }
+    }
   ]
 }

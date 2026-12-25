@@ -4,6 +4,8 @@
 
 // A profile's original key is the authority. Each secondary signing device
 // gets one linear substream. The original signing secret is never copied.
+import { signingKey } from './fields.js'
+
 export const maxDevices = 8
 const secondary = new Set(['meet', 'post', 'reply', 'remove', 'vote', 'report', 'app', 'mail'])
 export class DeviceInactive extends Error {}
@@ -69,10 +71,12 @@ export function revokeDevice(net, grant) {
     keep: device.state === 'conflict' ? grant : device.head,
   }
 }
-export function checkControl(net, e) {
+export function checkControl(net, e, historical) {
   const { body: b, author } = e
   if (e.v !== 1) throw Error('Use the original device to manage devices.')
   if (b.action === 'grant') {
+    // No signature can verify under such a key, so an old grant of one is inert.
+    if (!historical && !signingKey(b.key)) throw Error('This device key cannot sign.')
     const prior = devicesFor(net, author)
     if (
       b.key === author ||
