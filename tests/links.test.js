@@ -6,7 +6,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Network, windowMs, wireOf } from '../protocol/network.js'
 import { identity } from '../protocol/events.js'
-import { linkStatus, pendingLinks, withdrawConfirmation, confirmations } from '../protocol/links.js'
+import {
+  linkStatus,
+  pendingLinks,
+  withdrawConfirmation,
+  confirmations,
+  lapsedConfirmations,
+  lapseConfirmation,
+} from '../protocol/links.js'
+import { merge } from '../protocol/transfer.js'
 import { grantDevice, revokeDevice } from '../protocol/devices.js'
 
 const now = 1700000000000
@@ -237,4 +245,84 @@ test('ordered, reversed and single-author batches do bounded work on long check-
       assert.equal(linkStatus(net, 'A', 'B', now + n).match.time, now + n - 1)
     assert.ok(reads <= 1000, String(reads))
   }
+})
+
+test('an unanswered first confirmation lapses and a late answer cannot complete it', async () => {
+  const day = 864e5,
+    then = Date.now() - 30 * day
+  const net = new Network()
+  const a = await identity(),
+    b = await identity()
+  for (const [key, name] of [
+    [a, 'Ana'],
+    [b, 'Ben'],
+  ])
+    await net.ingest(
+      await net.make(key, { type: 'profile', name, bio: '', box: key.box }, then - 5000),
+    )
+  const half = await net.ingest(await net.make(a, { type: 'meet', to: b.id, epoch: [] }, then))
+  assert.deepEqual(lapsedConfirmations(net, a, then + windowMs - 1), [])
+  assert.deepEqual(lapsedConfirmations(net, b), [])
+  const held = lapsedConfirmations(net, a)
+  assert.deepEqual(held, [{ peer: b.id, half: half.id }])
+
+  // Thirty days on, the other side signs a time one second after the first.
+  const late = await net.make(b, { type: 'meet', to: a.id, epoch: [] }, then + 1000)
+  await assert.rejects(net.copy().ingest(late, true), /clock/)
+  const others = net.copy()
+  await others.replay(late)
+  assert.ok(others.canMessage(a.id, b.id))
+
+  // The signer's own copy resets each lapsed half on whatever it accepted.
+  for (const before of [true, false]) {
+    const mine = net.copy()
+    if (!before) await mine.replay(late)
+    for (const { peer, half } of held)
+      await mine.ingest(await mine.make(a, lapseConfirmation(mine, a, peer, half)))
+    if (before) await mine.replay(late)
+    assert.equal(linkStatus(mine, a.id, b.id).direct, false)
+    assert.equal(mine.canMessage(a.id, b.id), false)
+    assert.deepEqual(lapsedConfirmations(mine, a), [])
+    // Anyone who took the late pair for a link follows the reset.
+    const { next } = await merge(others, mine)
+    assert.equal(next.canMessage(a.id, b.id), false)
+  }
+  assert.throws(() => lapseConfirmation(net, a, b.id, late.id), /changed/)
+})
+
+test('a lapsed check-in or another device’s half is never reset', async () => {
+  const hour = 36e5,
+    then = Date.now() - 5 * hour
+  const net = new Network()
+  const a = await identity(),
+    b = await identity(),
+    phone = await identity()
+  for (const key of [a, b])
+    await net.ingest(
+      await net.make(key, { type: 'profile', name: 'Person', bio: '', box: key.box }, then),
+    )
+  const meet = async (from, to, time) =>
+    net.ingest(await net.make(from, { type: 'meet', to: to.id, epoch: net.epoch(a.id, b.id) }, time))
+  await meet(a, b, then)
+  await meet(b, a, then + 1000)
+  const again = await meet(a, b, then + hour)
+  assert.deepEqual(lapsedConfirmations(net, a), [])
+  assert.throws(() => lapseConfirmation(net, a, b.id, again.id), /changed/)
+  // A late answer to a check-in refreshes a link that already exists.
+  await meet(b, a, then + hour + 1000)
+  assert.throws(() => lapseConfirmation(net, a, b.id, again.id), /changed/)
+  assert.ok(linkStatus(net, a.id, b.id).direct)
+
+  const c = await identity()
+  await net.ingest(
+    await net.make(c, { type: 'profile', name: 'Cy', bio: '', box: c.box }, then),
+  )
+  const grant = await net.ingest(await net.make(a, grantDevice(phone.id, phone.box), then))
+  const second = { ...phone, id: a.id, device: phone.id, grant: grant.id }
+  const half = await net.ingest(
+    await net.make(second, { type: 'meet', to: c.id, epoch: [] }, then + hour),
+  )
+  assert.deepEqual(lapsedConfirmations(net, a), [])
+  assert.deepEqual(lapsedConfirmations(net, second), [{ peer: c.id, half: half.id }])
+  assert.throws(() => lapseConfirmation(net, second, c.id, half.id), /original device/)
 })

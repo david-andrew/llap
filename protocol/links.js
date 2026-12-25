@@ -197,3 +197,35 @@ export function withdrawConfirmation(net, me, peer, expected) {
     throw Error('This confirmation changed. Check the link again.')
   return { type: 'cut', to: peer, block: false }
 }
+
+// An unanswered first confirmation ends with its window. A signed time cannot
+// show when an answer was really made, so the signer resets the pair. Every
+// copy that receives the reset then ignores a late or backdated answer.
+// List the halves this signing stream left unanswered. Never a check-in.
+export function lapsedConfirmations(net, me, now = Date.now()) {
+  if (!Number.isSafeInteger(now) || now < 0) throw Error('Check your clock.')
+  const lapsed = []
+  for (const e of net.meets.values()) {
+    if (e.author !== me.id || (e.grant ?? null) !== (me.grant ?? null)) continue
+    const peer = e.body.to
+    if (now - e.time < windowMs || net.blocked(me.id, peer)) continue
+    if (!confirmations(net.confirmations.get(pairKey(me.id, peer)) ?? [], me.id).match)
+      lapsed.push({ peer, half: e.id })
+  }
+  return lapsed.sort((a, b) => (a.peer < b.peer ? -1 : 1))
+}
+// Take the list before accepting more history and reset each entry on the
+// result, whether its half is still open or an answer just completed it.
+export function lapseConfirmation(net, me, peer, half) {
+  if (me.device || me.grant) throw Error('Use your original device to reset a confirmation.')
+  const { mine, match, renewed } = confirmations(
+    net.confirmations.get(pairKey(me.id, peer)) ?? [],
+    me.id,
+  )
+  if (
+    net.blocked(me.id, peer) ||
+    !(match ? match.mine === half && !renewed : mine?.id === half)
+  )
+    throw Error('This confirmation changed. Check the link again.')
+  return { type: 'cut', to: peer, block: false }
+}
