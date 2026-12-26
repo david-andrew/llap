@@ -113,6 +113,12 @@ function transfer(route, options, { pending, file }) {
     if (signal?.aborted) return cancel()
     if (!active()) return finish('unavailable')
     signal?.addEventListener('abort', cancel, { once: true })
+    // A preconnected channel has already exchanged signed nearby codes.
+    // It receives exactly the same file checks, limits and receipt.
+    if (options.nearby) {
+      opened(options.nearby)
+      return
+    }
     const settings = {
       url,
       iceServers,
