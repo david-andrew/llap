@@ -4,6 +4,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { contentChannel, contentLabel } from '../protocol/content-channel.js'
 import { frames, inventory, missing, knownIds, reconcile } from '../protocol/channel.js'
 import { Network } from '../protocol/network.js'
 import { identity } from '../protocol/events.js'
@@ -83,4 +84,74 @@ test('only missing events travel, verification is atomic and a repeated update h
   await assert.rejects(reconcile(earlier, JSON.stringify(changed)))
   assert.equal(earlier.events.size, 1)
   assert.throws(() => knownIds(JSON.stringify([a.id, a.id])))
+})
+
+function sockets() {
+  const channel = () =>
+    Object.assign(new Fake(), { label: contentLabel, ordered: true, protocol: '' })
+  const left = channel(),
+    right = channel()
+  left.target = right
+  right.target = left
+  return { left, right, pc: { createDataChannel: () => left } }
+}
+test('an optional content stream handles misses and delivers each requested file once', async () => {
+  const { left, right, pc } = sockets()
+  const x = (await identity()).id,
+    y = (await identity()).id
+  const calls = []
+  const { promise, resolve } = Promise.withResolvers()
+  const text = 'A'.repeat(50000)
+  const client = contentChannel(pc, {
+    allowed: () => true,
+    receive: (key, raw) => resolve({ key, raw }),
+  })
+  const server = contentChannel(pc, {
+    allowed: () => true,
+    provide: (key) => {
+      calls.push(key)
+      if (key === y) return text
+    },
+  })
+  server.accept(right)
+  client.request('bad')
+  client.request(x)
+  client.request(x)
+  client.request(y)
+  assert.deepEqual(await promise, { key: y, raw: text })
+  assert.deepEqual(calls, [x, y])
+  client.close()
+  server.close()
+  assert.equal(left.readyState, 'closed')
+  assert.equal(right.readyState, 'closed')
+})
+
+test('a permission change during lookup or an invalid content frame closes only the optional channel', async () => {
+  const { right, pc } = sockets()
+  const { promise, resolve } = Promise.withResolvers()
+  let allowed = true
+  const service = contentChannel(pc, {
+    allowed: () => allowed,
+    provide: async () => {
+      allowed = false
+      return 'data'
+    },
+  })
+  const sent = []
+  right.send = (data) => sent.push(data)
+  right.addEventListener('close', resolve)
+  service.accept(right)
+  contentChannel(pc, { allowed: () => true }).request((await identity()).id)
+  await promise
+  assert.deepEqual(sent, [])
+  for (const meta of [
+    { type: 'file', bytes: 12, gzip: false },
+    { type: 'get', bytes: 43, gzip: true },
+    { type: 'get', bytes: 44, gzip: false },
+  ]) {
+    const { right, pc } = sockets()
+    contentChannel(pc, { allowed: () => true, provide: assert.fail }).accept(right)
+    right.onmessage({ data: JSON.stringify({ v: 1, ...meta }) })
+    assert.equal(right.readyState, 'closed')
+  }
 })
