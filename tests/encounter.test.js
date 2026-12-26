@@ -6,7 +6,10 @@ import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { Network } from '../protocol/network.js'
+import { Network, wireOf } from '../protocol/network.js'
+import { prepareMail, openMail } from '../protocol/mail.js'
+import { extension } from '../protocol/extensions.js'
+import { describePublicContent, publicReference, readPublicContent } from '../protocol/content.js'
 import { identity, encode, decode, utf } from '../protocol/events.js'
 import { grantDevice, revokeDevice, signingHead } from '../protocol/devices.js'
 import { merge, pack, unpack } from '../protocol/transfer.js'
@@ -530,4 +533,40 @@ test('a block arriving after inventory prevents sharing the history', async () =
   a.active.inventory()
   await write(a, { type: 'cut', to: b.me.id, block: true })
   await assert.rejects(a.active.share(theirs), /expired/)
+})
+
+test('a first meeting and messaging work before a public photo arrives', async () => {
+  const a = await person('Ada'),
+    b = await person('Bo')
+  const photos = extension('example.avatar.v1', publicReference)
+  const bytes = randomBytes(250000)
+  const ref = await describePublicContent(bytes)
+  const record = await write(a, photos.event(ref))
+  await start(a, b, [true, true])
+  await a.active.accept(await b.active.confirm())
+  await b.active.accept(await a.active.confirm())
+  const mine = a.active.inventory(),
+    theirs = b.active.inventory()
+  a.public = await a.active.share(theirs)
+  b.public = await b.active.share(mine)
+  assert.ok(utf(a.public).length < 4096)
+  assert.ok(a.public.includes(ref.sha256))
+  await link(a, b)
+  const [photo] = photos.read(b.net, b.me.id)
+  assert.equal(photo.author, a.me.id)
+  assert.equal(photo.id, record.id)
+  const cache = new Map()
+  const lookup = (key) => cache.get(key)
+  assert.equal(await readPublicContent(photo.value, lookup), undefined)
+  const note = { mode: 'message', text: 'Good to meet you!' }
+  const mail = await write(a, await prepareMail(a.net, a.me, [a.me.id, b.me.id], note))
+  const received = await b.net.ingest(wireOf(mail))
+  assert.equal((await openMail(b.net, b.me, received)).text, note.text)
+  const tip = b.net.tip
+  cache.set(ref.sha256, new Uint8Array(bytes.length))
+  await assert.rejects(readPublicContent(photo.value, lookup), /match/)
+  cache.set(ref.sha256, bytes)
+  assert.deepEqual(await readPublicContent(photo.value, lookup), new Uint8Array(bytes))
+  assert.equal(b.net.tip, tip)
+  assert.ok(b.net.canMessage(b.me.id, a.me.id))
 })

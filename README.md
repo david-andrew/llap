@@ -203,6 +203,10 @@ cursor = await sync(net, 'http://127.0.0.1:3020', cursor)
 
 The read-only `paths(root)` view supports `size`, `get`, `has`, `keys`, `values`, `entries`, iteration, and `distance(id)` in hops. It is a snapshot. Ask for a fresh view after receiving updates. The implementation keeps a breadth-first predecessor index and materializes a path only when you read one. `net.gateways(root, person)` lists intermediaries individually necessary to reach that person. `net.canConverse(ids)` checks the view from every participant before a group exchange.
 
+## Link before downloading photos
+
+The optional [public content example](docs/content.md) signs a small reference in an application event. Two people can finish linking while the actual file is unavailable. Existing inline records remain unchanged.
+
 ## Resume an in-person meeting
 
 Use [links.js](protocol/links.js) to show each participant what still needs their attention. `pendingLinks` returns unfinished meetings and check-ins in order of expiry, with a peer ID, a deadline in milliseconds and the ID of each outstanding confirmation. A completed comparison remains in `match` during a check-in.
