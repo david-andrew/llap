@@ -3,11 +3,13 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import test from 'node:test'
+import { gzipSync } from 'node:zlib'
+import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { Network } from '../protocol/network.js'
 import { identity, encode, decode, utf } from '../protocol/events.js'
 import { grantDevice, revokeDevice, signingHead } from '../protocol/devices.js'
-import { merge, pack } from '../protocol/transfer.js'
+import { merge, pack, unpack } from '../protocol/transfer.js'
 import { freshNonce, permitted, handshake } from '../protocol/live.js'
 import {
   invitation,
@@ -20,6 +22,7 @@ import {
   availableInvitation,
   readInvitation,
   encounterHandshake,
+  offerHistoryReuse,
   ceremony,
 } from '../protocol/encounter.js'
 
@@ -56,12 +59,17 @@ async function screen(net, me, key) {
   p.gate = (auth) => ceremony(net, me, auth.meeting)
   return p
 }
-async function start(a, b) {
+async function start(a, b, reuse = [false, false]) {
   const host = a.host()
   const guest = b.dial(await readInvitation(invitationText(a.ticket)), host)
   await host.read(await guest.write())
-  assert.equal(await guest.read(await host.write('sdp offer')), 'sdp offer')
-  assert.equal(await host.read(await guest.write('sdp answer')), 'sdp answer')
+  const [offer, answer] = reuse.map((on, i) => {
+    const sdp = 'v=0\r\ns=' + i + '\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
+    return on ? offerHistoryReuse(sdp) : sdp
+  })
+  assert.equal(await guest.read(await host.write(offer)), offer)
+  assert.equal(await host.read(await guest.write(answer)), answer)
+  for (const device of [host, guest]) assert.equal(device.meeting.reuse, reuse.every(Boolean))
   assert.ok(host.dataOnly && guest.dataOnly && host.allowed() && guest.allowed())
   assert.equal(host.meeting.session, guest.meeting.session)
   assert.deepEqual(host.meeting.print, guest.meeting.print)
@@ -425,4 +433,101 @@ test('owner cuts set the comparison epoch on linked devices and a block stops a 
   assert.equal(availableInvitation(b.net, b.me, a.ticket), false)
   assert.throws(() => b.dial(a.ticket, a.host()))
   assert.equal(b.net.canMessage(b.me.id, a.me.id), false)
+})
+
+test('inventory needs both confirmations and a capability from each screen', async () => {
+  const a = await person('Ada'),
+    b = await person('Bo')
+  for (const flags of [
+    [false, true],
+    [true, false],
+  ]) {
+    await start(a, b, flags)
+    await agree(a, b)
+    assert.throws(() => a.active.inventory())
+    assert.equal((await unpack(a.public)).sender, a.me.id)
+  }
+  await start(a, b, [true, true])
+  assert.throws(() => a.active.inventory())
+  await b.active.accept(await a.active.confirm())
+  assert.throws(() => b.active.inventory())
+  await a.active.accept(await b.active.confirm())
+  await assert.rejects(a.active.share('[]'))
+  const mine = a.active.inventory(),
+    theirs = b.active.inventory()
+  assert.throws(() => a.active.inventory())
+  await assert.rejects(a.active.share())
+  await assert.rejects(a.active.share(JSON.stringify([a.me.id, a.me.id])))
+  await assert.rejects(a.active.share('["unknown"]'))
+  a.public = await a.active.share(theirs)
+  b.public = await b.active.share(mine)
+  assert.equal((await unpack(a.public)).net.tip, a.net.tip)
+  await link(a, b)
+})
+
+test('a meeting reuses shared photos across different orders, retains new records and rejects invalid references', async (t) => {
+  const a = await phone(await person('Ada')),
+    b = await person('Bo')
+  const body = {
+    type: 'post',
+    topic: '',
+    place: '',
+    text: 'Shared photo',
+    image: 'data:image/jpeg;base64,' + randomBytes(150000).toString('base64'),
+  }
+  const photo = await write(a, body)
+  await start(a, b)
+  await agree(a, b)
+  await link(a, b)
+  // Both know the same photo and confirmations, in different orders.
+  assert.notEqual(a.net.tip, b.net.tip)
+  const fresh = await write(b, { type: 'post', topic: '', place: '', text: 'Brand new' })
+  await start(a, b, [true, true])
+  await a.active.accept(await b.active.confirm())
+  await b.active.accept(await a.active.confirm())
+  const mine = a.active.inventory(),
+    theirs = b.active.inventory()
+  const bytes = (...texts) => texts.reduce((sum, text) => sum + gzipSync(text).length, 0)
+  const full = bytes(
+    JSON.stringify(await pack(a.net, a.me)),
+    JSON.stringify(await pack(b.net, b.me)),
+  )
+  a.public = await a.active.share(theirs)
+  b.public = await b.active.share(mine)
+  assert.ok(!b.public.includes(body.image))
+  assert.ok(b.public.includes('Brand new'))
+  const reduced = bytes(a.public, b.public, mine, theirs)
+  assert.ok(reduced < full / 20)
+  t.diagnostic('Both directions, gzip bytes including inventories: ' + reduced + ' vs ' + full)
+  const packet = JSON.parse(a.public)
+  assert.ok(packet.events.every(Number.isInteger))
+  await assert.rejects(unpack(a.public))
+  const original = b.net.tip
+  for (const bad of [-1, 0.5, 999999, packet.events[1]]) {
+    const copy = structuredClone(packet)
+    copy.events[0] = bad
+    await assert.rejects(b.active.prepare(JSON.stringify(copy)))
+  }
+  const swap = structuredClone(packet)
+  swap.events.reverse()
+  await assert.rejects(b.active.prepare(JSON.stringify(swap)))
+  assert.equal(b.net.tip, original)
+  await link(a, b)
+  assert.ok(a.net.events.has(fresh.id))
+  assert.equal(b.net.events.get(photo.id).body.image, body.image)
+})
+
+test('a block arriving after inventory prevents sharing the history', async () => {
+  const a = await person('Ada'),
+    b = await person('Bo')
+  await start(a, b)
+  await agree(a, b)
+  await link(a, b)
+  await start(a, b, [true, true])
+  await a.active.accept(await b.active.confirm())
+  await b.active.accept(await a.active.confirm())
+  const theirs = b.active.inventory()
+  a.active.inventory()
+  await write(a, { type: 'cut', to: b.me.id, block: true })
+  await assert.rejects(a.active.share(theirs), /expired/)
 })

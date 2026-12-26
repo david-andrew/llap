@@ -5,7 +5,7 @@
 // Optional WebRTC transport for a compatible room server. Applications
 // choose the service, user consent, ICE servers, limits and reconnection policy.
 import { handshake, permitted, roomFor, slotOf } from './live.js'
-import { encounterHandshake } from './encounter.js'
+import { encounterHandshake, offerHistoryReuse } from './encounter.js'
 import { id } from './fields.js'
 const game = 'llap-v1'
 const chunkSize = 3400,
@@ -97,7 +97,7 @@ function socket(url, hello, receive, ended) {
   ws.onerror = ws.onclose = () => close('unavailable')
   return { send, close }
 }
-async function describe(pc) {
+async function describe(pc, reuse) {
   await pc.setLocalDescription()
   if (pc.iceGatheringState !== 'complete')
     await new Promise((resolve) => {
@@ -113,7 +113,7 @@ async function describe(pc) {
       pc.addEventListener('icegatheringstatechange', change)
       change()
     })
-  return pc.localDescription.sdp
+  return reuse ? offerHistoryReuse(pc.localDescription.sdp) : pc.localDescription.sdp
 }
 function exchange(auth, guest, options, send, finish, connected) {
   let pc,
@@ -233,12 +233,12 @@ function exchange(auth, guest, options, send, finish, connected) {
         await pc.setRemoteDescription({ type: 'offer', sdp })
         if (auth.dataOnly && pc.getTransceivers().length) throw Error('Expected data only.')
         for (const x of pc.getTransceivers()) x.direction = 'sendrecv'
-        output(await auth.write(await describe(pc)))
+        output(await auth.write(await describe(pc, auth.encounter && options.reuseHistory)))
       } else if (!pc) {
         connect()
         if (!auth.dataOnly)
           for (const kind of ['audio', 'video']) pc.addTransceiver(kind, { direction: 'sendrecv' })
-        output(await auth.write(await describe(pc)))
+        output(await auth.write(await describe(pc, auth.encounter && options.reuseHistory)))
         return
       } else await pc.setRemoteDescription({ type: 'answer', sdp })
       check()

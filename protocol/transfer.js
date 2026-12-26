@@ -3,14 +3,7 @@
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
 import { matches, literal, id, signature } from './fields.js'
-import {
-  maxBundleBytes,
-  maxBatch,
-  parseJson,
-  readBounded,
-  utf,
-  TransferLimit,
-} from './codec.js'
+import { maxBundleBytes, maxBatch, parseJson, readBounded, utf, TransferLimit } from './codec.js'
 import { canon, decode, encode, verifyBytes } from './events.js'
 import { Network, wireOf } from './network.js'
 import { currentDevice, canSign } from './devices.js'
@@ -53,6 +46,15 @@ export async function pack(net, me) {
 }
 
 export async function unpack(raw) {
+  return readTransfer(raw)
+}
+
+// Only a negotiated meeting has a private, immutable list of events that
+// this screen advertised. Standalone transfers must always be self-contained.
+export async function unpackMeeting(raw, advertised) {
+  return readTransfer(raw, advertised)
+}
+async function readTransfer(raw, advertised) {
   const parsed = parseJson(raw, maxBundleBytes)
   if (!matches(parsed, shape(parsed))) throw Error('Choose a signed LLAP transfer file.')
   const { events, signature, ...h } = parsed
@@ -60,6 +62,28 @@ export async function unpack(raw) {
   if (!(await verifyBytes(h.device ?? h.sender, signature, message(h))))
     throw Error('Could not verify the sender of this transfer.')
   const net = new Network()
+  if (advertised) {
+    // Bound the expanded form before replay. In particular an input full
+    // of repeated references cannot multiply a large local record.
+    const used = new Set()
+    let bytes = utf(JSON.stringify({ ...h, events: [], signature })).length + events.length - 1
+    for (let i = 0; i < events.length; i++) {
+      const entry = events[i]
+      if (typeof entry === 'number') {
+        if (
+          !Number.isSafeInteger(entry) ||
+          entry < 0 ||
+          entry >= advertised.length ||
+          used.has(entry)
+        )
+          throw Error('Invalid meeting reference.')
+        used.add(entry)
+        events[i] = wireOf(advertised[entry])
+      }
+      bytes += utf(JSON.stringify(events[i])).length
+      if (bytes > maxBundleBytes) throw Error('This network is too large for a single transfer.')
+    }
+  }
   for (const w of events) await net.replay(w)
   if (!net.people.has(h.sender) || net.events.size !== events.length || net.tip !== h.tip)
     throw Error('These records do not match the signed transfer.')

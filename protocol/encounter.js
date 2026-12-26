@@ -11,7 +11,8 @@ import { signed, validate, label } from './statement.js'
 import { canSign, checkControl, devicesFor, signingHead } from './devices.js'
 import { freshNonce, sealSignal, openSignal, slotOf } from './live.js'
 import { fingerprint } from './words.js'
-import { merge, unpack, pack } from './transfer.js'
+import { merge, unpackMeeting, pack } from './transfer.js'
+import { inventory, knownIds } from './channel.js'
 import { historyTips } from './changes.js'
 import { wireOf } from './network.js'
 
@@ -226,6 +227,10 @@ export function readInvitation(text) {
   return verifyInvitation(data)
 }
 
+// A capability in both signed descriptions lets older screens keep their
+// original frame order. It carries no inventory before the word check.
+const capability = 'a=llap-reuse:1'
+export const offerHistoryReuse = (sdp) => sdp.replace(/^m=/m, capability + '\r\nm=')
 const completed = new WeakSet()
 export function encounterHandshake(net, me, self, peer = null, challenge = null) {
   const guest = peer !== null
@@ -239,6 +244,7 @@ export function encounterHandshake(net, me, self, peer = null, challenge = null)
   let second = guest ? freshNonce() : null,
     prior = null,
     step = 0,
+    reuse = true,
     busy = false,
     meeting
   let myCut = guest ? ownCut(net, me, peer) : null,
@@ -299,6 +305,7 @@ export function encounterHandshake(net, me, self, peer = null, challenge = null)
         theirCut = record.cut
         second = record.second
       }
+      if (step && !record.sdp.split('\r\n').includes(capability)) reuse = false
       prior = encode(await hash(label('encounter.transcript', record)))
       check()
       step++
@@ -307,7 +314,7 @@ export function encounterHandshake(net, me, self, peer = null, challenge = null)
         const session = prior
         const print = fingerprint(await hash(label('encounter.compare', { session, epoch })))
         check()
-        meeting = Object.freeze({ self, peer, session, epoch, print, myCut, theirCut })
+        meeting = Object.freeze({ self, peer, session, epoch, print, myCut, theirCut, reuse })
         completed.add(meeting)
       }
       return write ? encoded : record.sdp
@@ -318,6 +325,7 @@ export function encounterHandshake(net, me, self, peer = null, challenge = null)
   return Object.freeze({
     challenge: first,
     dataOnly: true,
+    encounter: true,
     allowed: () => !!peer && valid(),
     get peer() {
       return peer
@@ -339,7 +347,8 @@ export function ceremony(net, me, meeting) {
   if (!completed.has(meeting)) throw invalid()
   const { self, peer, session, epoch, myCut, theirCut } = meeting
   const to = invitationOwner(peer)
-  let mine = false,
+  let advertised,
+    mine = false,
     theirs = false,
     closed = false,
     writing = false,
@@ -412,12 +421,36 @@ export function ceremony(net, me, meeting) {
       if (theirs) throw invalid()
       theirs = true
     },
-    share: () =>
+    reuse: meeting.reuse,
+    inventory() {
+      both()
+      if (!meeting.reuse || advertised) throw invalid()
+      const text = inventory(net)
+      advertised = Array.from(net.events.values())
+      return text
+    },
+    share: (have) =>
       exclusive(async () => {
         both()
-        if (sentHead) throw invalid()
+        if (
+          sentHead ||
+          (meeting.reuse ? !advertised || typeof have !== 'string' : have !== undefined)
+        )
+          throw invalid()
+        const known = meeting.reuse ? knownIds(have) : null
         const copy = net.copy()
         const packet = await pack(copy, me)
+        // Keep the original signed count, order and checkpoint. A peer can
+        // save bytes with a hint but cannot insert a record by claiming it.
+        if (known) {
+          const indices = new Map()
+          for (const key of known) indices.set(key, indices.size)
+          let i = 0
+          for (const key of copy.events.keys()) {
+            if (indices.has(key)) packet.events[i] = indices.get(key)
+            i++
+          }
+        }
         both()
         sentHead = signingHead(copy, me.id, self.slot)
         sentOwnerHead = copy.heads.get(me.id)
@@ -427,7 +460,7 @@ export function ceremony(net, me, meeting) {
       exclusive(async () => {
         both()
         if (!sentHead || expectedHead) throw invalid()
-        const remote = await unpack(raw)
+        const remote = await unpackMeeting(raw, advertised)
         if (
           remote.sender !== to ||
           !sameDevice(peer, remote) ||
