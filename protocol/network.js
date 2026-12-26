@@ -23,6 +23,10 @@ export class HistoryConflict extends Error {}
 class Superseded extends Error {}
 
 export { windowMs }
+// Only the exact immutable object returned by verify can take this path.
+// There is no wire flag or ID that confers this status. Copies read back
+// from storage (including lazy relay rows) pass through verification again.
+const verified = new WeakSet()
 const pair = (a, b) => a + '/' + b
 export class Network {
   // One digest per verified log prefix. Local order is meaningful only for this replica.
@@ -195,8 +199,16 @@ export class Network {
   async replay(input) {
     return this.accept(input, 'replay')
   }
+  async replayRecord(event) {
+    if (!verified.has(event)) return this.replay(wireOf(event))
+    return this.#applyVerified(event, 'replay')
+  }
   async accept(input, mode, persist) {
     const event = await verify(input)
+    verified.add(event)
+    return this.#applyVerified(event, mode, persist)
+  }
+  async #applyVerified(event, mode, persist) {
     const code = event.body.type === 'profile' ? await codeFor(event.author) : ''
     // Each mutable step below is synchronous. If another ingestion won the
     // race during hashing, validate again against its committed prefix.

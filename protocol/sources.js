@@ -4,7 +4,7 @@
 
 // Local repeater state. Keep one ordered list of references per configured
 // source. A record may be at different positions in several of these lists.
-import { Network, HistoryConflict, wireOf } from './network.js'
+import { Network, HistoryConflict } from './network.js'
 import { encode, hash } from './events.js'
 
 export function sourceAddress(value) {
@@ -53,7 +53,7 @@ export function sourceStore(db, net) {
     for (const row of rows) {
       const e = net.events.get(row.event)
       if (!e || row.n !== view.events.size + 1) throw changed()
-      await view.replay(wireOf(e))
+      await view.replayRecord(e)
     }
     if ((prior?.tip ?? null) !== view.tip) throw changed()
     return { key, view }

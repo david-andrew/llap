@@ -11,7 +11,7 @@ import { signed, validate, label } from './statement.js'
 import { canSign, checkControl, devicesFor, signingHead } from './devices.js'
 import { freshNonce, sealSignal, openSignal, slotOf } from './live.js'
 import { fingerprint } from './words.js'
-import { merge, unpackMeeting, pack } from './transfer.js'
+import { merge, unpackMeeting, pack, packMeeting } from './transfer.js'
 import { inventory, knownIds } from './channel.js'
 import { historyTips } from './changes.js'
 import { wireOf } from './network.js'
@@ -439,18 +439,7 @@ export function ceremony(net, me, meeting) {
           throw invalid()
         const known = meeting.reuse ? knownIds(have) : null
         const copy = net.copy()
-        const packet = await pack(copy, me)
-        // Keep the original signed count, order and checkpoint. A peer can
-        // save bytes with a hint but cannot insert a record by claiming it.
-        if (known) {
-          const indices = new Map()
-          for (const key of known) indices.set(key, indices.size)
-          let i = 0
-          for (const key of copy.events.keys()) {
-            if (indices.has(key)) packet.events[i] = indices.get(key)
-            i++
-          }
-        }
+        const packet = known ? await packMeeting(copy, me, known) : await pack(copy, me)
         both()
         sentHead = signingHead(copy, me.id, self.slot)
         sentOwnerHead = copy.heads.get(me.id)

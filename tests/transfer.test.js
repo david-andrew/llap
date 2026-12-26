@@ -9,6 +9,7 @@ import { Network, wireOf } from '../protocol/network.js'
 import {
   pack,
   unpack,
+  unpackMeeting,
   readTransferText,
   transferText,
   merge,
@@ -164,4 +165,43 @@ test('an import that would leave a history too large to share is refused whole',
   // A copy that was already past the limit can still receive what it is missing.
   const { net: third } = await newUser('Late')
   assert.equal((await merge(view, third)).records.length, 1)
+})
+
+test('one signature check per new event across transfer, replay and merge', async (t) => {
+  const { net, user } = await newUser('Park')
+  for (let i = 0; i < 32; i++)
+    await net.ingest(
+      await net.make(user, { type: 'post', text: 'Post ' + i, topic: '', place: '' }),
+    )
+  const bundle = await pack(net, user)
+  const calls = t.mock.method(crypto.subtle, 'verify')
+  const remote = await unpack(JSON.stringify(bundle))
+  const { next } = await merge(new Network(), remote.net)
+  assert.equal(next.tip, net.tip)
+  assert.equal(calls.mock.callCount(), net.events.size + 1)
+  const advertised = [...next.events.values()].reverse()
+  bundle.events = bundle.events.map((_, i) => advertised.length - i - 1)
+  const repeat = await unpackMeeting(JSON.stringify(bundle), advertised)
+  assert.equal(repeat.net.tip, net.tip)
+  assert.equal(calls.mock.callCount(), net.events.size + 2)
+})
+
+test('a copy must verify again and an original still needs its predecessors', async (t) => {
+  const { net, user } = await newUser('Robin')
+  const [profile] = net.events.values()
+  const post = await net.ingest(
+    await net.make(user, { type: 'post', text: 'Flowers', topic: '', place: '' }),
+  )
+  const other = new Network()
+  const calls = t.mock.method(crypto.subtle, 'verify')
+  await assert.rejects(other.replayRecord(post))
+  await other.replayRecord(profile)
+  assert.equal(calls.mock.callCount(), 0)
+  const changed = structuredClone(post)
+  changed.body.text = 'Trees'
+  await assert.rejects(other.replayRecord(Object.freeze(changed)), /Signature/)
+  assert.equal(other.events.size, 1)
+  await other.replayRecord(structuredClone(post))
+  assert.equal(calls.mock.callCount(), 2)
+  assert.equal(other.tip, net.tip)
 })

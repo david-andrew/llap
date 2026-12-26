@@ -25,6 +25,17 @@ const message = (h) => utf('llap.transfer.v' + h.format.at(-1) + '\n' + canon(h)
 
 // This is a transport receipt. It grants no link, login or device authority.
 export async function pack(net, me) {
+  return buildTransfer(net, me)
+}
+
+// Encode only missing events, but apply the same limit to the full transfer.
+export async function packMeeting(net, me, known) {
+  const indices = new Map()
+  for (const key of known) indices.set(key, indices.size)
+  return buildTransfer(net, me, indices)
+}
+
+async function buildTransfer(net, me, indices) {
   if (!net.people.has(me.id) || !net.tip) throw Error('Create your own profile before sharing.')
   const h = {
     ...(me.device
@@ -36,12 +47,17 @@ export async function pack(net, me) {
   }
   if (!canSign(net, me)) throw Error('Only an active device can share updates.')
   if (!matches(h, format(h))) throw Error('Check the transfer size and profile.')
-  const events = Array.from(net.events.values(), wireOf)
+  const events = []
+  let cost = 0
+  for (const event of net.events.values()) {
+    cost += recordBytes(event)
+    events.push(indices?.get(event.id) ?? wireOf(event))
+  }
   const key = await crypto.subtle.importKey('pkcs8', decode(me.signKey), 'Ed25519', false, ['sign'])
   const signature = encode(new Uint8Array(await crypto.subtle.sign('Ed25519', key, message(h))))
   const data = { ...h, events, signature }
-  if (utf(JSON.stringify(data)).length > maxBundleBytes)
-    throw Error('This network is too large for a single transfer.')
+  const bytes = utf(JSON.stringify({ ...h, events: [], signature })).length + cost - 1
+  if (bytes > maxBundleBytes) throw Error('This network is too large for a single transfer.')
   return data
 }
 
@@ -78,13 +94,15 @@ async function readTransfer(raw, advertised) {
         )
           throw Error('Invalid meeting reference.')
         used.add(entry)
-        events[i] = wireOf(advertised[entry])
-      }
-      bytes += utf(JSON.stringify(events[i])).length
+        bytes += recordBytes(advertised[entry]) - 1
+      } else bytes += utf(JSON.stringify(entry)).length
       if (bytes > maxBundleBytes) throw Error('This network is too large for a single transfer.')
     }
   }
-  for (const w of events) await net.replay(w)
+  for (const w of events) {
+    if (advertised && typeof w === 'number') await net.replayRecord(advertised[w])
+    else await net.replay(w)
+  }
   if (!net.people.has(h.sender) || net.events.size !== events.length || net.tip !== h.tip)
     throw Error('These records do not match the signed transfer.')
   if (net.forks.has(h.sender) || (h.device && !currentDevice(net, h.sender, h.device, h.grant)))
@@ -108,7 +126,7 @@ export function transferBytes(net) {
 const fits = (net) => net.events.size <= maxBatch && transferBytes(net) <= maxBundleBytes
 
 // Build a preview so a caller can commit to durable local storage before
-// replacing the active view. Input undergoes fresh signature verification.
+// replacing the active view. Always replay against this graph's own order.
 // A copy that still fits in one transfer refuses an import that would end
 // that, since its owner could then neither export it nor meet anyone. Pass
 // `bounded: false` only for a view that is never packed, such as a relay's.
@@ -117,9 +135,8 @@ export async function merge(local, other, { bounded = true } = {}) {
   const records = []
   for (const e of other.events.values()) {
     if (next.events.has(e.id)) continue
-    const wire = wireOf(e)
-    await next.replay(wire)
-    records.push(wire)
+    const event = await next.replayRecord(e)
+    records.push(wireOf(event))
   }
   if (bounded && records.length && !fits(next) && fits(local))
     throw new TransferLimit(

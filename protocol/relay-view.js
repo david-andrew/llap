@@ -5,7 +5,7 @@
 // A browser may have seen the same signed records as a newly selected
 // relay in a different order. Preserve both orders and never use one
 // replica's checkpoint to resume another.
-import { Network, sync, wireOf } from './network.js'
+import { Network, sync } from './network.js'
 import { merge } from './transfer.js'
 import { maxBatch, maxSeriesBytes, maxSeriesRecords, utf } from './codec.js'
 import { matches, id, literal } from './fields.js'
@@ -115,7 +115,7 @@ export class RelayView {
     }
     const events = [...local.events.values()]
     const remote = new Network()
-    for (let i = 0; i < n; i++) await remote.replay(wireOf(events[position.order[i] ?? i]))
+    for (let i = 0; i < n; i++) await remote.replayRecord(events[position.order[i] ?? i])
     if (remote.tip !== position.tip || remote.events.size !== n) invalid()
     return remote
   }
