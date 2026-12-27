@@ -6,6 +6,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDecipheriv, createHash } from 'node:crypto'
 import { Network, wireOf } from '../protocol/network.js'
+import {
+  mailInboxAddresses,
+  inboxAddresses,
+  prepareMailInbox,
+  receiveMailInbox,
+  MissingBase,
+} from '../protocol/device-inbox.js'
 import { identity, encode, utf } from '../protocol/events.js'
 import { sealEnvelope } from '../protocol/envelope.js'
 import { grantDevice, revokeDevice } from '../protocol/devices.js'
@@ -792,4 +799,62 @@ test('only the newest 64 recent offers and saves per peer are retained', async (
   assert.deepEqual(received, recent)
   sender.close()
   peer.close()
+})
+
+test('an encrypted mailbox holds successive sends while the other person is away', async () => {
+  const { net, a, b, c, d, sendText, group } = await people()
+  const before = net.copy()
+  const url = 'https://test.example/box'
+  const ab = await mailInboxAddresses(net, a, b.id, url)
+  const ba = await mailInboxAddresses(net, b, a.id, url)
+  assert.equal(ab.inbound, ba.outbound)
+  assert.equal(ab.outbound, ba.inbound)
+  assert.notEqual(ab.inbound, ab.outbound)
+  await assert.rejects(mailInboxAddresses(net, a, d.id, url))
+  await assert.rejects(mailInboxAddresses(net, a, a.id, url))
+  await assert.rejects(inboxAddresses(net, a, b.id, url))
+  const first = await sendText(a, [a.id, b.id], note)
+  const second = await sendText(a, group, { ...note, text: 'Second' })
+  const later = await send(net, a, { type: 'post', text: 'Not included', place: '', topic: '' })
+  const packet = await prepareMailInbox(net, a, b.id, second.id, historyTips(before))
+  assert.equal(packet.count, 2)
+  const raw = Buffer.from(packet.data)
+  for (const key of [a.id, b.id, first.id, packet.receipt, note.text]) assert.ok(!raw.includes(key))
+  const opened = await receiveMailInbox(before, b, a.id, packet.data)
+  assert.deepEqual(opened.received, [first.id, second.id])
+  assert.ok(!opened.next.events.has(later.id))
+  assert.equal(opened.receipt, packet.receipt)
+  assert.deepEqual((await receiveMailInbox(opened.next, b, a.id, packet.data)).received, [])
+  await assert.rejects(receiveMailInbox(before, c, a.id, packet.data))
+  await assert.rejects(prepareMailInbox(net, a, c.id, first.id))
+  const third = await sendText(a, group, note)
+  const small = await prepareMailInbox(net, a, b.id, third.id, packet.tips)
+  await assert.rejects(receiveMailInbox(before, b, a.id, small.data), MissingBase)
+  assert.deepEqual((await receiveMailInbox(opened.next, b, a.id, small.data)).received, [
+    later.id,
+    third.id,
+  ])
+  await send(net, b, { type: 'cut', to: a.id, block: true })
+  await assert.rejects(receiveMailInbox(net, b, a.id, small.data))
+  await assert.rejects(prepareMailInbox(net, a, b.id, third.id))
+})
+
+test('group inboxes bind both devices and exclude retired grants and private sync', async () => {
+  const { net, a, b, c, sendText, group, device } = await people()
+  const phone = await device(a),
+    laptop = await device(b)
+  const message = await sendText(phone, group, note)
+  const packet = await prepareMailInbox(net, phone, laptop.grant, message.id)
+  const received = await receiveMailInbox(net, laptop, phone.grant, packet.data)
+  assert.equal(received.message, message.id)
+  await assert.rejects(receiveMailInbox(net, b, phone.grant, packet.data))
+  await assert.rejects(receiveMailInbox(net, laptop, a.id, packet.data))
+  await assert.rejects(prepareMailInbox(net, a, laptop.grant, message.id))
+  await assert.rejects(prepareMailInbox(net, phone, a.id, message.id))
+  const other = await prepareMailInbox(net, phone, c.id, message.id)
+  await send(net, b, revokeDevice(net, laptop.grant))
+  await assert.rejects(receiveMailInbox(net, laptop, phone.grant, packet.data))
+  await assert.rejects(prepareMailInbox(net, phone, laptop.grant, message.id))
+  await send(net, a, revokeDevice(net, phone.grant))
+  await assert.rejects(receiveMailInbox(net, c, phone.grant, other.data))
 })
