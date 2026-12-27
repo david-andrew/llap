@@ -80,6 +80,22 @@ const controlLengths = new Set([128, 512, 2048].map((n) => Math.ceil(((n + 16) *
 export const possibleMailControl = (e) =>
   e?.body.type === 'mail' && controlLengths.has(e.body.box.cipher.length)
 
+// Private, mutual recognition within an existing network. These records
+// never create graph edges, grant recovery authority or shorten a route.
+const friendBytes = 512
+const friend = (data) =>
+  matches(data, {
+    mode: literal('friend'),
+    action: literal('ask'),
+    epoch: (ids) => sortedKeys(ids, 0, 2, (k) => k),
+  }) ||
+  matches(data, { mode: literal('friend'), action: literal('accept'), target: id }) ||
+  matches(data, {
+    mode: literal('friend'),
+    action: literal('end'),
+    targets: (ids) => sortedKeys(ids, 1, 10, (k) => k),
+  })
+
 const reaction = {
   mode: literal('reaction'),
   target: id,
@@ -105,6 +121,7 @@ export const reactionTarget = conversationTarget
 
 function validMail(data, members) {
   if (
+    !(members.length === 2 && friend(data)) &&
     !matches(data, reaction) &&
     !matches(data, seen) &&
     !matches(data, { mode: literal('message'), text: string(2000, true) }, optional) &&
@@ -135,6 +152,21 @@ export async function prepareMail(net, me, members, data, expected) {
   if (expected !== undefined) checkAudience(net, audience, expected)
   const payload = validMail(structuredClone(data), audience)
   let bytes = utf(JSON.stringify(payload))
+  if (payload.mode === 'friend') {
+    if (payload.action === 'ask') {
+      if (payload.epoch.join() !== net.epoch(...audience).join())
+        throw Error('This connection has changed.')
+    } else {
+      for (const id of payload.targets ?? [payload.target]) {
+        const request = conversationTarget(net, audience, id)
+        if (!request || (payload.action === 'accept' && request.author === me.id))
+          throw Error('Check this request again.')
+      }
+    }
+    const padded = new Uint8Array(friendBytes).fill(32)
+    padded.set(bytes)
+    bytes = padded
+  }
   if (payload.mode === 'reaction' || payload.mode === 'seen') {
     const receipt = payload.mode === 'seen'
     const targets = receipt ? payload.targets : [payload.target]
@@ -210,6 +242,11 @@ export async function openMail(net, me, e, retained) {
   const bytes = await unseal(context(e.author, members), box, me, retained)
   const decoded = validMail(parseJson(bytes, byteLimit), members)
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  if (decoded.mode === 'friend') {
+    if (bytes.length !== friendBytes) throw Error('Unexpected friend request size.')
+    if (decoded.targets) Object.freeze(decoded.targets)
+    if (decoded.epoch) Object.freeze(decoded.epoch)
+  }
   if (decoded.mode === 'reaction' && bytes.length !== reactionBytes)
     throw Error('Unexpected reaction size.')
   if (decoded.mode === 'seen') {
@@ -219,6 +256,42 @@ export async function openMail(net, me, e, retained) {
   if (decoded.file) Object.freeze(decoded.file)
   return Object.freeze(decoded)
 }
+// Supply only controls authenticated by openMail for this viewer. Resolve
+// by request ID after the merge, so a delayed acceptance cannot undo an end.
+export function friendships(net, viewer, controls) {
+  const requests = new Map(),
+    responses = [],
+    result = new Map()
+  for (const [key, value] of controls) {
+    if (value?.mode !== 'friend') continue
+    const e = net.events.get(key)
+    if (e?.body.type !== 'mail') continue
+    const pair = e.body.members
+    if (pair.length !== 2 || !pair.includes(viewer) || !conversationTarget(net, pair, key)) continue
+    const peer = pair.find((id) => id !== viewer)
+    if (value.action === 'ask') {
+      if (value.epoch.join() === net.epoch(...pair).join() && net.canConverse(pair))
+        requests.set(key, { peer, author: e.author })
+    } else responses.push({ peer, author: e.author, value })
+  }
+  for (const { peer, author, value } of responses) {
+    if (value.action === 'end') {
+      for (const id of value.targets) if (requests.get(id)?.peer === peer) requests.delete(id)
+    } else {
+      const request = requests.get(value.target)
+      if (request?.peer === peer && request.author !== author) request.accepted = true
+    }
+  }
+  for (const id of [...requests.keys()].sort()) {
+    const { peer, author, accepted } = requests.get(id)
+    const state = result.get(peer) ?? { accepted: false, incoming: [], outgoing: [] }
+    state.accepted ||= !!accepted
+    state[author === viewer ? 'outgoing' : 'incoming'].push(id)
+    result.set(peer, state)
+  }
+  return result
+}
+
 export async function openFileMail(net, me, e, retained, access, signal) {
   const data = await openMail(net, me, e, retained)
   if (!data.file || !access) throw Error('This file needs the original conversation service.')

@@ -19,6 +19,7 @@ import { grantDevice, revokeDevice } from '../protocol/devices.js'
 import {
   prepareMail,
   possibleMailControl,
+  friendships,
   openMail,
   prepareFileMail,
   openFileMail,
@@ -911,4 +912,34 @@ test('seen receipts cover exact incoming IDs in one conversation, padded in batc
   await assert.rejects(() => sendText(a, group, payload))
   await assert.rejects(() => sendText(b, [a.id, b.id], payload))
   await assert.rejects(() => sendText(b, group, { ...payload, reply: ids[0] }))
+})
+
+test('private recognition uses an exact pair without changing the graph and ends win', async () => {
+  const { net, a, b, c, group, sendText } = await people()
+  const pair = [a.id, c.id]
+  const ask = { mode: 'friend', action: 'ask', epoch: [] }
+  await assert.rejects(prepareMail(net, a, group, ask))
+  const request = await sendText(a, pair, ask)
+  const accept = { mode: 'friend', action: 'accept', target: request.id }
+  await assert.rejects(prepareMail(net, a, pair, accept))
+  await assert.rejects(prepareMail(net, b, [a.id, b.id], accept))
+  const yes = await sendText(c, pair, accept)
+  const controls = new Map()
+  async function read(event) {
+    assert.ok(possibleMailControl(event))
+    controls.set(event.id, await openMail(net, a, event))
+    return friendships(net, a.id, controls).get(c.id)
+  }
+  assert.equal(await read(yes), undefined)
+  assert.equal((await read(request)).accepted, true)
+  assert.equal(net.paths(a.id).distance(c.id), 2)
+  const end = await sendText(c, pair, { mode: 'friend', action: 'end', targets: [request.id] })
+  assert.equal(await read(end), undefined)
+  assert.equal(await read(await sendText(c, pair, accept)), undefined)
+  const again = await sendText(a, pair, ask)
+  assert.equal((await read(again)).accepted, false)
+  await send(net, c, { type: 'cut', to: a.id, block: true })
+  await send(net, c, { type: 'cut', to: a.id, block: false })
+  assert.equal(friendships(net, a.id, controls).size, 0)
+  await assert.rejects(prepareMail(net, a, pair, ask))
 })

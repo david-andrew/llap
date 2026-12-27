@@ -550,6 +550,18 @@ A participant may send a signed mail with the same roster as the messages displa
 
 Count each active receipt author once per target across all devices. Resolve after merging, independently of arrival order. Only apply to an active, readable message from another profile with exactly the same roster. Ignore reactions and receipts as targets. Never infer earlier messages from these IDs or send acknowledgments of receipts. Receipts do not create conversation entries, unread counts or changes of title. A receipt is a claim by a device that the message appeared in the conversation. It implies delivery, but cannot prove attention, comprehension or media playback. Absence of a receipt proves nothing.
 
+### Optional friend requests
+
+Two people already able to exchange mail can privately agree that they know each other. Use a two-person signed mail envelope with exactly one of the following encrypted JSON forms, padded with ASCII spaces to 512 UTF-8 bytes.
+
+* `{"mode":"friend","action":"ask","epoch":[]}` names the current pair epoch (zero to two latest cut IDs in ascending ASCII order).
+* `{"mode":"friend","action":"accept","target":"…"}` names the other person's exact request event ID.
+* `{"mode":"friend","action":"end","targets":["…"]}` closes 1–10 distinct request IDs in ascending ASCII order. Either participant can cancel, decline or end. Repeat for larger sets.
+
+Resolve active authenticated records after merging. Require an identical pair, current epoch and messaging eligibility. An end wins over every acceptance of that request, regardless of arrival order. A new request needs fresh acceptance. Group outstanding requests by peer. Even simultaneous requests require explicit acceptance. Hide these records from conversation bubbles and read receipts. Their contents are encrypted, but mail metadata remains visible. A missing path suspends access. A cut between participants invalidates old requests even after unblocking.
+
+This agreement never changes links, routes, report weights, authority over devices or permission to message. An app may include accepted friends alongside direct links in an explicitly named audience, resolving it to a concrete recipient list before encrypting. Existing publications retain their original recipients.
+
 ### Photos and short voice notes
 
 These optional modes use the same mail envelope. The required fields are mode, text, mime, data and exactly one of alt or duration. Text is a caption or transcript of 0–2,000 units. Data is the actual media encoded as canonical unpadded base64url. Require 12–172,032 decoded bytes. The attachment and all of these fields go **inside** the encrypted envelope. The signed roster, device list, time and overall size remain public. A reader that lacks a mode can still carry the event unchanged.
