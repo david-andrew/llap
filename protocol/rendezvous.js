@@ -57,7 +57,26 @@ function service(address) {
     throw Error('Choose a secure matchmaking address.')
   return url.href
 }
-function socket(url, hello, receive, ended) {
+// Never follow a relay destination supplied by the network. The application
+// must select a specific TURN endpoint on the same secure room service.
+export function roomRelay(url, pinned, line) {
+  if (!pinned || !url.startsWith('wss://') || line.length > 1024) return
+  const [kind, target, username, credential, ...extra] = line.split(' ')
+  if (
+    kind !== 'turn' ||
+    extra.length ||
+    target !== pinned ||
+    pinned !== 'turn:' + new URL(url).hostname + ':3478' ||
+    !username ||
+    !credential ||
+    !/^[!-~]{1,128}$/.test(username) ||
+    !/^[!-~]{1,256}$/.test(credential)
+  )
+    return
+  return { urls: [target, target + '?transport=tcp'], username, credential }
+}
+function socket(url, hello, receive, ended, pinned) {
+  let relay
   const ws = new WebSocket(service(url))
   let active = true
   const send = (line) => {
@@ -83,7 +102,11 @@ function socket(url, hello, receive, ended) {
   ws.onmessage = ({ data }) => {
     if (!active) return
     if (typeof data !== 'string' || data.length > 4096) return close('invalid')
-    if (data.startsWith('turn ') || data === 'pong') return
+    if (data === 'pong') return
+    if (data.startsWith('turn ')) {
+      relay ??= roomRelay(url, pinned, data)
+      return
+    }
     clearTimeout(expire)
     const [type, ...parts] = data.split(' ')
     if (type === 'error') return close(/full|too many|can keep/.test(data) ? 'busy' : 'unavailable')
@@ -95,7 +118,7 @@ function socket(url, hello, receive, ended) {
     }
   }
   ws.onerror = ws.onclose = () => close('unavailable')
-  return { send, close }
+  return { send, close, relay: () => relay }
 }
 async function describe(pc, reuse) {
   await pc.setLocalDescription()
@@ -115,7 +138,7 @@ async function describe(pc, reuse) {
     })
   return reuse ? offerHistoryReuse(pc.localDescription.sdp) : pc.localDescription.sdp
 }
-function exchange(auth, guest, options, send, finish, connected) {
+function exchange(auth, guest, options, relay, send, finish, connected) {
   let pc,
     channel,
     active = true,
@@ -196,7 +219,10 @@ function exchange(auth, guest, options, send, finish, connected) {
   }
   function connect() {
     check()
-    pc = new RTCPeerConnection({ iceServers: options.iceServers ?? [] })
+    const iceServers = [...(options.iceServers ?? [])]
+    if (relay && options.useRelay?.(auth.peer)) iceServers.push(relay)
+    options.connecting?.(auth.peer)
+    pc = new RTCPeerConnection({ iceServers })
     channel = pc.createDataChannel(
       auth.channelLabel ?? (auth.dataOnly ? 'llap-meet/1' : 'llap/1'),
       {
@@ -333,6 +359,7 @@ function hostRoom(game, room, key, authenticate, options) {
           auth,
           false,
           options,
+          ws.relay(),
           (packet) => ws.send('invite ' + g + ' ' + packet),
           (reason) => finish(g, reason, auth.peer),
         )
@@ -343,6 +370,7 @@ function hostRoom(game, room, key, authenticate, options) {
       if (type === 'gone') pending.get(g)?.stop('gone')
     },
     close,
+    game === 'llap-v1' ? options.turnURL : undefined,
   )
   options.signal?.addEventListener('abort', cancel, { once: true })
   return cancel
@@ -388,6 +416,7 @@ function joinRoom(game, room, authenticate, options) {
           auth,
           true,
           options,
+          ws.relay(),
           (packet) => ws.send('reply ' + packet),
           finish,
           () => clearTimeout(timeout),
@@ -396,6 +425,7 @@ function joinRoom(game, room, authenticate, options) {
       } else entry.accept(data)
     },
     finish,
+    game === 'llap-v1' ? options.turnURL : undefined,
   )
   const timeout = setTimeout(() => finish('timeout'), 35000)
   options.signal?.addEventListener('abort', cancel, { once: true })

@@ -141,3 +141,26 @@ test('a temporary diagnostic address opens only a data channel without any profi
   await assert.rejects(diagnosticSource({ ...receiver.address, profile: 'unrelated' }))
   await assert.rejects(diagnosticSource({ ...receiver.address, until: Date.now() + 86400000 }))
 })
+
+test('room relay requires a pinned endpoint, secure service and well formed temporary login', async () => {
+  const { roomRelay } = await import('../protocol/rendezvous.js')
+  const url = 'wss://match.example.org',
+    pin = 'turn:match.example.org:3478'
+  const line = 'turn ' + pin + ' test-user test-credential'
+  assert.deepEqual(roomRelay(url, pin, line), {
+    urls: [pin, pin + '?transport=tcp'],
+    username: 'test-user',
+    credential: 'test-credential',
+  })
+  for (const invalid of [
+    line + ' extra',
+    line.replace(pin, 'turn:other.example.org:3478'),
+    line.replace(' test-user', ''),
+    line + '\n',
+    line.repeat(30),
+  ])
+    assert.equal(roomRelay(url, pin, invalid), undefined)
+  assert.equal(roomRelay(url, undefined, line), undefined)
+  assert.equal(roomRelay('wss://other.example.org', pin, line), undefined)
+  assert.equal(roomRelay('ws://match.example.org', pin, line), undefined)
+})
