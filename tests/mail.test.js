@@ -18,6 +18,7 @@ import { sealEnvelope } from '../protocol/envelope.js'
 import { grantDevice, revokeDevice } from '../protocol/devices.js'
 import {
   prepareMail,
+  possibleMailControl,
   openMail,
   prepareFileMail,
   openFileMail,
@@ -880,4 +881,34 @@ test('reactions encrypt the target and choice and use the same size for removal'
     { reply: target.id },
   ])
     await assert.rejects(() => sendText(a, group, { ...good, ...invalid }))
+})
+
+test('seen receipts cover exact incoming IDs in one conversation, padded in batches', async () => {
+  const { net, a, b, c, group, sendText } = await people()
+  const ids = []
+  for (let i = 0; i < 41; i++) ids.push((await sendText(a, group, note)).id)
+  ids.sort()
+  for (const [n, bytes] of [
+    [1, 128],
+    [2, 128],
+    [3, 512],
+    [10, 512],
+    [11, 2048],
+    [40, 2048],
+  ]) {
+    const value = { mode: 'seen', targets: ids.slice(0, n) }
+    const e = await sendText(b, group, value)
+    assert.ok(possibleMailControl(e))
+    assert.equal(e.body.box.cipher.length, Math.ceil(((bytes + 16) * 4) / 3))
+    assert.ok(!JSON.stringify(e.body).includes(ids[0]))
+    const opened = await openMail(net, c, e)
+    assert.deepEqual(opened, value)
+    assert.ok(Object.isFrozen(opened.targets))
+  }
+  for (const targets of [[], ids, [ids[0], ids[0]], [ids[2], ids[1]], [b.id], ['bad']])
+    await assert.rejects(() => sendText(b, group, { mode: 'seen', targets }))
+  const payload = { mode: 'seen', targets: ids.slice(0, 1) }
+  await assert.rejects(() => sendText(a, group, payload))
+  await assert.rejects(() => sendText(b, [a.id, b.id], payload))
+  await assert.rejects(() => sendText(b, group, { ...payload, reply: ids[0] }))
 })

@@ -71,6 +71,15 @@ export const reactionChoices = Object.freeze(
   ),
 )
 const reactionBytes = 128
+// One viewport can acknowledge a batch, even when messages arrive out of order.
+// Never infer visibility for skipped IDs from a clock or a high-water mark.
+export const seenTargets = (ids) => sortedKeys(ids, 1, 40, (key) => key)
+const seen = { mode: literal('seen'), targets: seenTargets }
+const seenBytes = (count) => (count <= 2 ? 128 : count <= 10 ? 512 : 2048)
+const controlLengths = new Set([128, 512, 2048].map((n) => Math.ceil(((n + 16) * 4) / 3)))
+export const possibleMailControl = (e) =>
+  e?.body.type === 'mail' && controlLengths.has(e.body.box.cipher.length)
+
 const reaction = {
   mode: literal('reaction'),
   target: id,
@@ -79,7 +88,7 @@ const reaction = {
 export const possibleReaction = (e) =>
   e?.body.type === 'mail' && e.body.box.cipher.length === Math.ceil(((reactionBytes + 16) * 4) / 3)
 
-export function reactionTarget(net, members, key) {
+export function conversationTarget(net, members, key) {
   const target = net.events.get(key)
   if (!target || net.withdrawn.has(key) || net.archived.has(key) || net.forks.has(target.author))
     return
@@ -92,9 +101,12 @@ export function reactionTarget(net, members, key) {
   if (group.length === members.length && group.every((id, i) => id === members[i])) return target
 }
 
+export const reactionTarget = conversationTarget
+
 function validMail(data, members) {
   if (
     !matches(data, reaction) &&
+    !matches(data, seen) &&
     !matches(data, { mode: literal('message'), text: string(2000, true) }, optional) &&
     !matches(
       data,
@@ -123,10 +135,15 @@ export async function prepareMail(net, me, members, data, expected) {
   if (expected !== undefined) checkAudience(net, audience, expected)
   const payload = validMail(structuredClone(data), audience)
   let bytes = utf(JSON.stringify(payload))
-  if (payload.mode === 'reaction') {
-    if (!reactionTarget(net, audience, payload.target))
-      throw Error('Choose a message in this conversation.')
-    const padded = new Uint8Array(reactionBytes).fill(32)
+  if (payload.mode === 'reaction' || payload.mode === 'seen') {
+    const receipt = payload.mode === 'seen'
+    const targets = receipt ? payload.targets : [payload.target]
+    for (const key of targets) {
+      const original = conversationTarget(net, audience, key)
+      if (!original || (receipt && original.author === me.id))
+        throw Error('Choose a message in this conversation.')
+    }
+    const padded = new Uint8Array(receipt ? seenBytes(targets.length) : reactionBytes).fill(32)
     padded.set(bytes)
     bytes = padded
   }
@@ -195,6 +212,10 @@ export async function openMail(net, me, e, retained) {
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
   if (decoded.mode === 'reaction' && bytes.length !== reactionBytes)
     throw Error('Unexpected reaction size.')
+  if (decoded.mode === 'seen') {
+    if (bytes.length !== seenBytes(decoded.targets.length)) throw Error('Unexpected receipt size.')
+    Object.freeze(decoded.targets)
+  }
   if (decoded.file) Object.freeze(decoded.file)
   return Object.freeze(decoded)
 }

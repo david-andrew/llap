@@ -544,6 +544,12 @@ Use the exact Unicode sequences above. Encode compact UTF-8 JSON and append ASCI
 
 For each original and reacting profile, take the active reaction with the greatest signed time, breaking ties by greater ASCII event ID. Null hides the earlier choice. Count the profile once across all its devices. Resolve targets after merging, regardless of arrival order. Only display a choice on a readable, active, non-reaction message with exactly the same roster (including the two parties of an older direct message). Ignore missing or inaccessible targets. Reactions do not add conversation bubbles, mark messages read or change the group name. An older reader may show an unsupported entry.
 
+### Optional seen receipts
+
+A participant may send a signed mail with the same roster as the messages displayed. Encrypt exactly `{"mode":"seen","targets":[...]}`. Use 1–40 distinct message event IDs in ascending ASCII order. Append ASCII spaces to the compact UTF-8 JSON to reach 128 bytes for 1–2 IDs, 512 for 3–10 or 2048 for 11–40. Validate the size and shape after authenticated opening. The envelope still reveals participants, time and padded length. Older readers may show an unsupported entry.
+
+Count each active receipt author once per target across all devices. Resolve after merging, independently of arrival order. Only apply to an active, readable message from another profile with exactly the same roster. Ignore reactions and receipts as targets. Never infer earlier messages from these IDs or send acknowledgments of receipts. Receipts do not create conversation entries, unread counts or changes of title. A receipt is a claim by a device that the message appeared in the conversation. It implies delivery, but cannot prove attention, comprehension or media playback. Absence of a receipt proves nothing.
+
 ### Photos and short voice notes
 
 These optional modes use the same mail envelope. The required fields are mode, text, mime, data and exactly one of alt or duration. Text is a caption or transcript of 0–2,000 units. Data is the actual media encoded as canonical unpadded base64url. Require 12–172,032 decoded bytes. The attachment and all of these fields go **inside** the encrypted envelope. The signed roster, device list, time and overall size remain public. A reader that lacks a mode can still carry the event unchanged.
