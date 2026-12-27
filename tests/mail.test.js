@@ -858,3 +858,26 @@ test('group inboxes bind both devices and exclude retired grants and private syn
   await send(net, a, revokeDevice(net, phone.grant))
   await assert.rejects(receiveMailInbox(net, c, phone.grant, other.data))
 })
+
+test('reactions encrypt the target and choice and use the same size for removal', async () => {
+  const { net, a, b, c, group, sendText } = await people()
+  const target = await sendText(a, group, note)
+  for (const emoji of ['❤️', '🖖', null]) {
+    const payload = { mode: 'reaction', target: target.id, emoji }
+    const e = await sendText(b, group, payload)
+    assert.equal(e.body.box.cipher.length, 192)
+    assert.ok(!JSON.stringify(e.body).includes(target.id))
+    assert.deepEqual(await openMail(net, c, e), payload)
+  }
+  const good = { mode: 'reaction', target: target.id, emoji: '👍' }
+  await assert.rejects(() => sendText(a, [a.id, b.id], good))
+  for (const invalid of [
+    { emoji: 'text' },
+    { emoji: '👍👍' },
+    { emoji: '' },
+    { group: 'Title' },
+    { target: b.id },
+    { reply: target.id },
+  ])
+    await assert.rejects(() => sendText(a, group, { ...good, ...invalid }))
+})

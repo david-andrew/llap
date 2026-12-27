@@ -530,7 +530,17 @@ Consider only active events from reachable authors. Resolve definitions before e
 
 An immutable roster is an array of 2–8 distinct profile IDs including the author, sorted by ascending ASCII code. Always require paths from each member to every other member, both when sending and when displaying messages. Re-evaluate on any graph change. A roster change starts a separate conversation. Keep quoted replies in the same conversation. The signed mail body contains type, members and box. The context is the object `{purpose:"mail",author,members}`. Everyone who receives the public log can see who is speaking, when, the roster, which devices were addressed and approximate sizes.
 
-Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `message` and text of 1–2,000 units. A letter uses mode `letter`, subject of 1–150 units and text of 1–64,000 units. All modes support an optional reply event ID. A group of three or more may include a group name of 1–64 units in group. Names, subjects and photo descriptions exclude ASCII controls and bidirectional override and isolate controls. Parse unambiguously, validate fields again after opening and display text fields as plain text.
+Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `message` and text of 1–2,000 units. A letter uses mode `letter`, subject of 1–150 units and text of 1–64,000 units. Messages, letters, photos and voice notes support an optional reply event ID. A group of three or more may include a group name of 1–64 units in group. Names, subjects and photo descriptions exclude ASCII controls and bidirectional override and isolate controls. Parse unambiguously, validate fields again after opening and display text fields as plain text.
+
+### Message reactions
+
+Use the same signed mail envelope and roster as the original message. The encrypted JSON has precisely three fields. Set `mode` to `reaction`, `target` to the original message event ID and `emoji` to one of the following strings or JSON null to clear the sender’s reaction.
+
+    ❤️ 👍 😂 😮 😢 🙏 🔥 🎉 👏 💯 😍 🥰 😆 🥹 🤣 😭 🤔 😅 😬 😡 👀 😎 🙂 🫡 🫶 💪 👎 🤝 ✅ ❌ 🙌 🥳 💔 🤯 🤗 🖖
+
+Use the exact Unicode sequences above. Encode compact UTF-8 JSON and append ASCII spaces to reach exactly 128 bytes before encryption. All choices including removal have the same encrypted length. Other messages can share that length. Readers can skip unrelated sizes when indexing, but must authenticate and validate a reaction before using it.
+
+For each original and reacting profile, take the active reaction with the greatest signed time, breaking ties by greater ASCII event ID. Null hides the earlier choice. Count the profile once across all its devices. Resolve targets after merging, regardless of arrival order. Only display a choice on a readable, active, non-reaction message with exactly the same roster (including the two parties of an older direct message). Ignore missing or inaccessible targets. Reactions do not add conversation bubbles, mark messages read or change the group name. An older reader may show an unsupported entry.
 
 ### Photos and short voice notes
 

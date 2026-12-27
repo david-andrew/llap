@@ -63,8 +63,38 @@ function attachment(data) {
   if (!signatures.get(data.mime).every((byte, i) => bytes[i + offset] === byte)) return false
   return data.mode !== 'photo' || (bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9)
 }
+// A fixed plaintext size hides the choice (including removal) and lets
+// readers skip large letters and attachments when indexing reactions.
+export const reactionChoices = Object.freeze(
+  '❤️ 👍 😂 😮 😢 🙏 🔥 🎉 👏 💯 😍 🥰 😆 🥹 🤣 😭 🤔 😅 😬 😡 👀 😎 🙂 🫡 🫶 💪 👎 🤝 ✅ ❌ 🙌 🥳 💔 🤯 🤗 🖖'.split(
+    ' ',
+  ),
+)
+const reactionBytes = 128
+const reaction = {
+  mode: literal('reaction'),
+  target: id,
+  emoji: (value) => value === null || reactionChoices.includes(value),
+}
+export const possibleReaction = (e) =>
+  e?.body.type === 'mail' && e.body.box.cipher.length === Math.ceil(((reactionBytes + 16) * 4) / 3)
+
+export function reactionTarget(net, members, key) {
+  const target = net.events.get(key)
+  if (!target || net.withdrawn.has(key) || net.archived.has(key) || net.forks.has(target.author))
+    return
+  const group =
+    target.body.type === 'mail'
+      ? target.body.members
+      : target.body.type === 'dm'
+        ? [target.author, target.body.to].sort()
+        : []
+  if (group.length === members.length && group.every((id, i) => id === members[i])) return target
+}
+
 function validMail(data, members) {
   if (
+    !matches(data, reaction) &&
     !matches(data, { mode: literal('message'), text: string(2000, true) }, optional) &&
     !matches(
       data,
@@ -91,7 +121,15 @@ export async function prepareMail(net, me, members, data, expected) {
     throw Error('Everyone needs a current path to everyone else.')
   const initial = audienceSlots(net, audience)
   if (expected !== undefined) checkAudience(net, audience, expected)
-  const bytes = utf(JSON.stringify(validMail(structuredClone(data), audience)))
+  const payload = validMail(structuredClone(data), audience)
+  let bytes = utf(JSON.stringify(payload))
+  if (payload.mode === 'reaction') {
+    if (!reactionTarget(net, audience, payload.target))
+      throw Error('Choose a message in this conversation.')
+    const padded = new Uint8Array(reactionBytes).fill(32)
+    padded.set(bytes)
+    bytes = padded
+  }
   if (bytes.length > byteLimit) throw Error('Shorten this letter and try again.')
   const box = await sealEnvelope(context(me.id, audience), recipientSlots(net, audience), bytes)
   checkAudience(net, audience, initial)
@@ -155,6 +193,8 @@ export async function openMail(net, me, e, retained) {
   const bytes = await unseal(context(e.author, members), box, me, retained)
   const decoded = validMail(parseJson(bytes, byteLimit), members)
   if (!canOpen(net, me, e)) throw Error('This conversation is unavailable.')
+  if (decoded.mode === 'reaction' && bytes.length !== reactionBytes)
+    throw Error('Unexpected reaction size.')
   if (decoded.file) Object.freeze(decoded.file)
   return Object.freeze(decoded)
 }
