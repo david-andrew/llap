@@ -2,8 +2,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. See https://mozilla.org/MPL/2.0/ for a copy.
 
-import { id, matches, literal, string, sortedKeys, decode } from './fields.js'
-import { utf, parseJson } from './codec.js'
+import { id, binary, matches, literal, string, sortedKeys, decode } from './fields.js'
+import { utf, parseJson, readBounded } from './codec.js'
 import { sealEnvelope, unseal, retainKey } from './envelope.js'
 import { canSign, archivedGrant } from './devices.js'
 import { recipientSlots, audienceSlots, checkAudience } from './audience.js'
@@ -76,7 +76,10 @@ const reactionBytes = 128
 export const seenTargets = (ids) => sortedKeys(ids, 1, 40, (key) => key)
 const seen = { mode: literal('seen'), targets: seenTargets }
 const seenBytes = (count) => (count <= 2 ? 128 : count <= 10 ? 512 : 2048)
-const controlLengths = new Set([128, 512, 2048].map((n) => Math.ceil(((n + 16) * 4) / 3)))
+const stickerSizes = [4096, 16384, 32768, 65536, 90112]
+const cipherLength = (n) => Math.ceil(((n + 16) * 4) / 3)
+const reactionLengths = new Set([reactionBytes, 512, ...stickerSizes].map(cipherLength))
+const controlLengths = new Set([...reactionLengths, cipherLength(2048)])
 export const possibleMailControl = (e) =>
   e?.body.type === 'mail' && controlLengths.has(e.body.box.cipher.length)
 
@@ -101,8 +104,57 @@ const reaction = {
   target: id,
   emoji: (value) => value === null || reactionChoices.includes(value),
 }
+// A tap sets one choice explicitly, so retries and two devices can never
+// increment the same profile twice. Keep early single-choice mail readable.
+export const reactionLabel = (v) =>
+  allowedTitle(32)(v) &&
+  v.trim() === v &&
+  v.normalize('NFC') === v &&
+  /[^\p{C}\p{Z}\p{M}]/u.test(v) &&
+  !/[\x80-\x9f\u2028\u2029]/u.test(v)
+const switchChoice = {
+  mode: literal('reaction'),
+  target: id,
+  active: (v) => typeof v === 'boolean',
+}
+export const maxStickerBytes = 65536
+const integer = (lo, hi) => (v) => Number.isInteger(v) && v >= lo && v <= hi
+const stickerImage = (v) =>
+  matches(v, {
+    name: reactionLabel,
+    edge: integer(16, 64),
+    frames: integer(1, 24),
+    ms: integer(100, 5000),
+    pixels: binary(1, maxStickerBytes),
+  })
+const validReaction = (data) =>
+  matches(data, reaction) ||
+  matches(data, { ...switchChoice, emoji: reactionLabel }) ||
+  matches(data, { ...switchChoice, sticker: id }) ||
+  matches(data, { ...switchChoice, active: literal(true), sticker: stickerImage })
+
+const stickerSource = (data) => typeof data.sticker === 'object'
+function reactionSize(data) {
+  if (!Object.hasOwn(data, 'active')) return reactionBytes
+  if (!stickerSource(data)) return 512
+  // Reserve room for every permitted name, even with JSON escapes.
+  return stickerSizes.find((size) => size >= data.sticker.pixels.length + 512)
+}
 export const possibleReaction = (e) =>
-  e?.body.type === 'mail' && e.body.box.cipher.length === Math.ceil(((reactionBytes + 16) * 4) / 3)
+  e?.body.type === 'mail' && reactionLengths.has(e.body.box.cipher.length)
+
+// Decode on display only. Never hand a sender-controlled URL, image format,
+// file metadata or unbounded animation to the browser.
+export async function stickerPixels(image) {
+  if (!stickerImage(image)) throw Error('Invalid sticker.')
+  const size = image.edge ** 2 * 4 * image.frames
+  const bytes = await readBounded(
+    new Blob([decode(image.pixels)]).stream().pipeThrough(new DecompressionStream('gzip')),
+    size,
+  )
+  if (bytes.length !== size) throw Error('Incomplete sticker.')
+  return new Uint8ClampedArray(bytes.buffer)
+}
 
 export function conversationTarget(net, members, key) {
   const target = net.events.get(key)
@@ -122,7 +174,7 @@ export const reactionTarget = conversationTarget
 function validMail(data, members) {
   if (
     !(members.length === 2 && friend(data)) &&
-    !matches(data, reaction) &&
+    !validReaction(data) &&
     !matches(data, seen) &&
     !matches(data, { mode: literal('message'), text: string(2000, true) }, optional) &&
     !matches(
@@ -175,7 +227,12 @@ export async function prepareMail(net, me, members, data, expected) {
       if (!original || (receipt && original.author === me.id))
         throw Error('Choose a message in this conversation.')
     }
-    const padded = new Uint8Array(receipt ? seenBytes(targets.length) : reactionBytes).fill(32)
+    if (typeof payload.sticker === 'string' && !conversationTarget(net, audience, payload.sticker))
+      throw Error('Choose a sticker from this conversation.')
+    if (stickerSource(payload)) await stickerPixels(payload.sticker)
+    const padded = new Uint8Array(receipt ? seenBytes(targets.length) : reactionSize(payload)).fill(
+      32,
+    )
     padded.set(bytes)
     bytes = padded
   }
@@ -247,8 +304,10 @@ export async function openMail(net, me, e, retained) {
     if (decoded.targets) Object.freeze(decoded.targets)
     if (decoded.epoch) Object.freeze(decoded.epoch)
   }
-  if (decoded.mode === 'reaction' && bytes.length !== reactionBytes)
-    throw Error('Unexpected reaction size.')
+  if (decoded.mode === 'reaction') {
+    if (bytes.length !== reactionSize(decoded)) throw Error('Unexpected reaction size.')
+    if (stickerSource(decoded)) Object.freeze(decoded.sticker)
+  }
   if (decoded.mode === 'seen') {
     if (bytes.length !== seenBytes(decoded.targets.length)) throw Error('Unexpected receipt size.')
     Object.freeze(decoded.targets)
@@ -256,6 +315,68 @@ export async function openMail(net, me, e, retained) {
   if (decoded.file) Object.freeze(decoded.file)
   return Object.freeze(decoded)
 }
+// Pass only authenticated controls opened for this viewer. Resolve image
+// references after the merge, including when a reuse arrived before the image.
+export function messageReactions(net, viewer, controls) {
+  const changes = new Map(),
+    resets = new Map(),
+    reactions = new Map(),
+    palettes = new Map()
+  const newer = (a, b) => !b || a.time > b.time || (a.time === b.time && a.id > b.id)
+  for (const [key, value] of controls) {
+    if (value?.mode !== 'reaction') continue
+    const e = net.events.get(key)
+    if (e?.body.type !== 'mail') continue
+    const { members } = e.body
+    if (
+      !members.includes(viewer) ||
+      !net.canConverse(members) ||
+      !conversationTarget(net, members, key) ||
+      controls.get(value.target) ||
+      !conversationTarget(net, members, value.target)
+    )
+      continue
+    const who = value.target + '.' + e.author
+    if (value.active === undefined) {
+      if (newer(e, resets.get(who))) resets.set(who, e)
+      if (!value.emoji) continue
+    }
+    const source = value.sticker && (stickerSource(value) ? key : value.sticker)
+    if (
+      source &&
+      (!conversationTarget(net, members, source) ||
+        controls.get(source)?.mode !== 'reaction' ||
+        !stickerSource(controls.get(source)))
+    )
+      continue
+    const choice = source ? 's:' + source : 'e:' + value.emoji
+    const index = who + '.' + choice
+    if (newer(e, changes.get(index)?.e)) changes.set(index, { e, who, choice, source, value })
+  }
+  for (const { e, who, choice, source, value } of changes.values()) {
+    const reset = resets.get(who)
+    if (value.active === false || (reset && newer(reset, e))) continue
+    const groups = reactions.get(value.target) ?? new Map()
+    const group = groups.get(choice) ?? {
+      choice,
+      emoji: value.emoji,
+      source,
+      image: source && controls.get(source).sticker,
+      authors: new Set(),
+    }
+    group.authors.add(e.author)
+    groups.set(choice, group)
+    reactions.set(value.target, groups)
+    if (source || !reactionChoices.includes(value.emoji)) {
+      const room = e.body.members.join('.')
+      const palette = palettes.get(room) ?? new Map()
+      if (newer(e, palette.get(choice)?.event)) palette.set(choice, { group, event: e })
+      palettes.set(room, palette)
+    }
+  }
+  return { reactions, palettes }
+}
+
 // Supply only controls authenticated by openMail for this viewer. Resolve
 // by request ID after the merge, so a delayed acceptance cannot undo an end.
 export function friendships(net, viewer, controls) {

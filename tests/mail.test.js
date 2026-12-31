@@ -19,6 +19,9 @@ import { grantDevice, revokeDevice } from '../protocol/devices.js'
 import {
   prepareMail,
   possibleMailControl,
+  possibleReaction,
+  messageReactions,
+  stickerPixels,
   friendships,
   openMail,
   prepareFileMail,
@@ -942,4 +945,93 @@ test('private recognition uses an exact pair without changing the graph and ends
   await send(net, c, { type: 'cut', to: a.id, block: false })
   assert.equal(friendships(net, a.id, controls).size, 0)
   await assert.rejects(prepareMail(net, a, pair, ask))
+})
+
+test('each choice counts each profile once across devices, old readers and out-of-order delivery', async () => {
+  const { net, a, b, c, group, device, sendText } = await people()
+  const phone = await device(a)
+  const target = (await sendText(c, group, note)).id
+  const opened = new Map()
+  const react = async (who, emoji, active) => {
+    const body = { mode: 'reaction', target, emoji, ...(active === undefined ? {} : { active }) }
+    const e = await sendText(who, group, body)
+    assert.ok(possibleReaction(e) && possibleMailControl(e))
+    if (active !== undefined) assert.equal(e.body.box.cipher.length, 704)
+    opened.set(e.id, await openMail(net, b, e))
+  }
+  const state = () =>
+    messageReactions(net, b.id, new Map([...opened].reverse())).reactions.get(target)
+  await react(a, '👍')
+  await react(a, '❤️')
+  await react(phone, '🧑🏿‍🚀', true)
+  await react(a, '🧑🏿‍🚀', true)
+  await react(b, '🧑🏿‍🚀', true)
+  assert.equal(state().size, 2)
+  assert.deepEqual(state().get('e:🧑🏿‍🚀').authors, new Set([a.id, b.id]))
+  await react(a, '🧑🏿‍🚀', false)
+  assert.deepEqual(state().get('e:🧑🏿‍🚀').authors, new Set([b.id]))
+  assert.ok(state().get('e:❤️').authors.has(a.id))
+  await react(a, null)
+  assert.equal(state().size, 1)
+  for (const emoji of ['', ' \n', 'a'.repeat(33), '\u202ebad', '\u200d', ' trim', 'e\u0301'])
+    await assert.rejects(react(a, emoji, true))
+  await assert.rejects(react(a, '👍', 1))
+})
+
+test('a sticker is delivered once, scoped to one roster and reusable until its last active use', async () => {
+  const { net, a, b, c, group, sendText } = await people()
+  const pair = [a.id, b.id]
+  const target = (await sendText(a, group, note)).id
+  const another = (await sendText(b, group, note)).id
+  const outside = (await sendText(b, pair, note)).id
+  const pixels = async (n) =>
+    encode(
+      new Uint8Array(
+        await new Response(
+          new Blob([new Uint8Array(n)]).stream().pipeThrough(new CompressionStream('gzip')),
+        ).arrayBuffer(),
+      ),
+    )
+  const sticker = { name: 'Wave', edge: 16, frames: 2, ms: 300, pixels: await pixels(2048) }
+  const body = { mode: 'reaction', target, sticker, active: true }
+  const source = await sendText(a, group, body)
+  assert.ok(possibleMailControl(source))
+  assert.ok(!JSON.stringify(source.body).includes(sticker.pixels))
+  const opened = await openMail(net, b, source)
+  assert.equal((await stickerPixels(opened.sticker)).length, 2048)
+  assert.ok(Object.isFrozen(opened.sticker))
+  const reuse = { ...body, target: another, sticker: source.id }
+  const event = await sendText(b, group, reuse)
+  const controls = new Map([[event.id, await openMail(net, c, event)]])
+  const state = () => messageReactions(net, c.id, controls)
+  assert.equal(state().reactions.size, 0)
+  controls.set(source.id, opened)
+  assert.equal(state().reactions.size, 2)
+  assert.equal(state().palettes.size, 1)
+  assert.equal(state().palettes.get(conversationId(group)).size, 1)
+  await assert.rejects(sendText(b, pair, { ...reuse, target: outside }))
+  // A different implementation can still write an invalid reference.
+  const cross = await sendText(b, pair, { ...reuse, target: outside, sticker: outside })
+  controls.set(cross.id, { ...reuse, target: outside })
+  assert.equal(messageReactions(net, b.id, controls).reactions.has(outside), false)
+  for (const [who, id] of [
+    [a, target],
+    [b, another],
+  ]) {
+    const remove = await sendText(who, group, { ...reuse, target: id, active: false })
+    controls.set(remove.id, await openMail(net, c, remove))
+    assert.equal(state().palettes.size, who === a ? 1 : 0)
+  }
+  assert.equal(state().reactions.size, 0)
+  for (const bad of [
+    { edge: 9999 },
+    { frames: 25 },
+    { ms: 0 },
+    { name: '' },
+    { url: 'external' },
+    { pixels: await pixels(2049) },
+    { pixels: await pixels(2047) },
+  ])
+    await assert.rejects(sendText(a, group, { ...body, sticker: { ...sticker, ...bad } }))
+  await assert.rejects(sendText(a, group, { ...body, active: false }))
 })

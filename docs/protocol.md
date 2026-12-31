@@ -536,13 +536,19 @@ Plaintext is a JSON object, UTF-8, at most 256 KiB. A short message uses mode `m
 
 ### Message reactions
 
-Use the same signed mail envelope and roster as the original message. The encrypted JSON has precisely three fields. Set `mode` to `reaction`, `target` to the original message event ID and `emoji` to one of the following strings or JSON null to clear the sender’s reaction.
+Send a signed mail to exactly the original conversation roster. Encrypt a closed JSON record with `mode` set to `reaction`, the original message ID in `target`, a boolean `active` and exactly one of `emoji` or `sticker`. Set active to true to add the choice or false to remove just that choice. The current count is the number of distinct profiles with it active, across all their devices.
+
+* `emoji` holds a Unicode emoji or short label. Compare the exact NFC string. Labels and sticker names contain 1–32 UTF-16 code units of well-formed Unicode with no leading or trailing ECMAScript whitespace. Exclude U+0000–001F, 007F–009F, 2028–202E and 2066–2069. Require at least one code point outside general categories C, Z and M.
+* To introduce a picture, set active to true and `sticker` to an object with exactly `name`, `edge` (integer 16–64), `frames` (integer 1–24), `ms` (integer 100–5000 for the whole sequence) and `pixels`. Each frame is a square of edge pixels per side. Encode consecutive equally timed frames in row-major order from top left, four bytes per pixel (straight RGBA, sRGB). Encode the gzip stream of those bytes as unpadded base64url, at most 65536 compressed bytes. Limit inflation to exactly edge × edge × 4 × frames bytes. Omit metadata, avoid playing motion indefinitely and honor reduced motion. A malformed image must never initiate a fetch.
+* To join, remove or reuse that sticker, send its introducing mail event ID as the `sticker` string. Resolve only an authenticated introduction in this same roster, never a chain of references. Each introduction has a distinct ID even when names match. Offer custom choices for reuse only within that roster while at least one use remains active. Removal does not erase signed history or copies already received.
+
+Append ASCII spaces to compact UTF-8 JSON to reach 512 bytes before encryption for both additions and removals. For a picture introduction choose the first of 4096, 16384, 32768, 65536 or 90112 bytes that fits the base64url character count plus 512. The envelope still reveals the roster, time and padded size. Authenticate, validate and check the size before using a choice. Older readers may show an unsupported entry.
+
+Resolve after merging, independently of arrival order. For each original, profile and choice, use the greatest signed time, breaking ties by greater ASCII event ID. Require active records, current paths, the viewer in the roster and a readable ordinary message with exactly that roster (including older direct messages). Ignore inaccessible references and control targets. Reactions do not add conversation bubbles, mark messages read or change the group name.
+
+Early single-choice readers sent precisely `mode`, `target` and `emoji`, padded to 128 bytes. Treat the latest such record per original and profile as clearing all earlier choices by that profile and selecting only its emoji, or none for null. Later individual updates still apply. The original allowed strings are
 
     ❤️ 👍 😂 😮 😢 🙏 🔥 🎉 👏 💯 😍 🥰 😆 🥹 🤣 😭 🤔 😅 😬 😡 👀 😎 🙂 🫡 🫶 💪 👎 🤝 ✅ ❌ 🙌 🥳 💔 🤯 🤗 🖖
-
-Use the exact Unicode sequences above. Encode compact UTF-8 JSON and append ASCII spaces to reach exactly 128 bytes before encryption. All choices including removal have the same encrypted length. Other messages can share that length. Readers can skip unrelated sizes when indexing, but must authenticate and validate a reaction before using it.
-
-For each original and reacting profile, take the active reaction with the greatest signed time, breaking ties by greater ASCII event ID. Null hides the earlier choice. Count the profile once across all its devices. Resolve targets after merging, regardless of arrival order. Only display a choice on a readable, active, non-reaction message with exactly the same roster (including the two parties of an older direct message). Ignore missing or inaccessible targets. Reactions do not add conversation bubbles, mark messages read or change the group name. An older reader may show an unsupported entry.
 
 ### Optional seen receipts
 
